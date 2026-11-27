@@ -12,6 +12,7 @@ on:
           - google
           - github
           - apple
+          - asc-read
 
 permissions:
   contents: read
@@ -149,3 +150,48 @@ jobs:
           path: ${{ runner.temp }}/apple-input-evidence/APPLE-INPUTS.json
           if-no-files-found: error
           retention-days: 7
+
+  app-store-connect-read:
+    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main' && inputs.lane == 'asc-read'
+    runs-on: macos-26
+    timeout-minutes: 15
+    environment: mobile-candidate
+    steps:
+      - name: Require GitHub-hosted Apple Silicon
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = arm64
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: 4e821384cd912562dd5e30b195e87c113bd2d09f
+          path: tooling
+          persist-credentials: false
+      - uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b
+        with:
+          ruby-version: 3.3.12
+          bundler-cache: false
+          working-directory: tooling
+      - name: Install the frozen provider SDK before admitting the key
+        working-directory: tooling
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 4e821384cd912562dd5e30b195e87c113bd2d09f
+          BUNDLE_FROZEN=true bundle install --quiet
+          git diff --exit-code -- Gemfile Gemfile.lock
+      - name: Read only the sandbox Bundle ID via the pinned production worker
+        env:
+          MOBILE_RELEASE_ASC_KEY_ID: ${{ secrets.MOBILE_RELEASE_ASC_KEY_ID }}
+          MOBILE_RELEASE_ASC_ISSUER_ID: ${{ secrets.MOBILE_RELEASE_ASC_ISSUER_ID }}
+          MOBILE_RELEASE_ASC_PRIVATE_KEY_P8_BASE64: ${{ secrets.MOBILE_RELEASE_ASC_PRIVATE_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ulimit -c 0
+          /usr/bin/python3 -I -B ios/check-asc-read.py
