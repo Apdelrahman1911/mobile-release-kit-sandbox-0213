@@ -1,0 +1,221 @@
+name: Exact signed 0.2.13 supplemental coverage
+on:
+  push:
+    branches: [verify/exact-0213-feature-coverage]
+    paths: ['.github/workflows/exact-0213-feature-coverage.yml']
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+
+jobs:
+  signed-ui:
+    if: >-
+      github.repository == 'Apdelrahman1911/mobile-release-kit-sandbox-0213' &&
+      github.event.repository.private && github.ref == 'refs/heads/verify/exact-0213-feature-coverage' &&
+      github.event_name == 'push'
+    runs-on: macos-26
+    timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [git-index, vault-profile, reopen-projects]
+    env:
+      MRK_UI_SUITE: ${{ matrix.suite }}
+      RELEASE_SOURCE: 7e2b0eaa4e320f72a82468c84d4c61e322dbe7fc
+      RELEASE_TREE: fb712e594936256ff1d515cfaa1d269ae4e6d9a1
+      AUDIT_HARNESS: 821ccc12e1eb5514fd91279deb562db2b27bd398
+    steps:
+      - name: Admit disposable Apple Silicon host
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_ARCH" == ARM64 && "$(uname -m)" == arm64 ]]
+          [[ "$(sw_vers -productVersion)" == 26.* && "$(id -u)" != 0 ]]
+          [[ ! -e "/Library/Application Support/MobileReleaseKit" && ! -e "$HOME/Library/Application Support/dev.mobile-release-kit.desktop" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: ${{ env.AUDIT_HARNESS }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: ${{ env.RELEASE_SOURCE }}
+          path: release-source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ui-test-actions/ui-test-actions
+          ref: 0c818c5d72e8c30c59bd1287c330a40392bf8e89
+          path: ui-action-source
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - name: Verify original hosted media, exact qualification and installed identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$(git rev-parse HEAD)" == "$AUDIT_HARNESS" ]]
+          [[ "$(git -C release-source rev-parse HEAD)" == "$RELEASE_SOURCE" ]]
+          [[ "$(git -C release-source rev-parse 'HEAD^{tree}')" == "$RELEASE_TREE" ]]
+          work="$(mktemp -d "$RUNNER_TEMP/mrk-signed-ui.XXXXXXXX")"
+          media="$RUNNER_TEMP/signed-ui-media"
+          mkdir "$media" "$work/evidence"
+          printf 'MRK_UI_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          python3 -I -B - "$work" "$media" <<'PYTHON'
+          import hashlib, json, os, runpy, shutil, stat, subprocess, sys, zipfile
+          from pathlib import Path
+
+          def gh(*args):
+              return subprocess.check_output(["gh", *args], stderr=subprocess.PIPE, timeout=60)
+
+          def digest(path):
+              with path.open("rb") as stream:
+                  return hashlib.file_digest(stream, "sha256").hexdigest()
+
+          work, media = map(Path, sys.argv[1:])
+          repo = "Apdelrahman1911/mobile-release-kit"
+          source = os.environ["RELEASE_SOURCE"]
+          tree = os.environ["RELEASE_TREE"]
+          build, carrier, qualification = "46048925911", "46067290901", "46070187046"
+          release = runpy.run_path("release-source/desktop/tools/macos_release_media.py")
+          names = (*release["image_names"]("0.2.13"), "RELEASE-MANIFEST.json", "SHA256SUMS")
+          artifacts = [
+              ("15232886160", carrier, "9fdb73f7f1ef2fa669f48413c107553afc5367e4f7f73fd30330705d3c0d3e66", names, media),
+              ("15235186895", qualification, "8531e7e9b237104bba338890159670b19f55049ef0ed7daf564dee50d8d5d691",
+               ("QUALIFIED.json",), work / "evidence"),
+          ]
+          for artifact, run, expected, members, target in artifacts:
+              selected = json.loads(gh("api", f"repos/{repo}/actions/artifacts/{artifact}"))
+              origin = json.loads(gh("api", f"repos/{repo}/actions/runs/{run}/attempts/1"))
+              assert selected["expired"] is False and selected["workflow_run"]["id"] == int(run)
+              assert selected["workflow_run"]["head_sha"] == source and selected["digest"] == f"sha256:{expected}"
+              assert origin["head_sha"] == source and origin["head_commit"]["tree_id"] == tree
+              assert origin["head_branch"] == "main" and origin["event"] == "workflow_dispatch"
+              assert origin["run_attempt"] == 1 and origin["status"] == "completed" and origin["conclusion"] == "success"
+              assert origin["path"] == (".github/workflows/desktop-macos-installed.yml" if run == carrier
+                                        else ".github/workflows/desktop-macos-update-check.yml")
+              archive = work / f"{artifact}.zip"
+              with archive.open("xb") as output:
+                  subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{artifact}/zip"],
+                                 stdout=output, stderr=subprocess.PIPE, timeout=180, check=True)
+              assert archive.stat().st_size == selected["size_in_bytes"] and digest(archive) == expected
+              with zipfile.ZipFile(archive) as zipped:
+                  assert len(zipped.namelist()) == len(members) and set(zipped.namelist()) == set(members)
+                  for row in zipped.infolist():
+                      limit = release["IMAGE_LIMIT"] if row.filename.endswith(".dmg") else release["DESCRIPTOR_LIMIT"]
+                      assert not row.is_dir() and stat.S_IFMT(row.external_attr >> 16) in (0, stat.S_IFREG)
+                      assert 0 < row.file_size <= limit
+                      with zipped.open(row) as incoming, (target / row.filename).open("xb") as destination:
+                          shutil.copyfileobj(incoming, destination)
+          manifest = release["verify_frozen"](media, source, tree, build, carrier)
+          release["verify_qualification"](media, manifest, work / "evidence/QUALIFIED.json", qualification, "1", "1")
+          invocation = f"https://github.com/{repo}/actions/runs/{carrier}/attempts/1"
+          for name in names:
+              receipt = json.loads(gh("attestation", "verify", str(media / name), "--repo", repo,
+                                      "--source-ref", "refs/heads/main", "--source-digest", source,
+                                      "--deny-self-hosted-runners", "--signer-workflow", release["SIGNER_WORKFLOW"],
+                                      "--format", "json"))
+              assert any(row["verificationResult"]["statement"]["predicate"]["runDetails"]["metadata"]["invocationId"]
+                         == invocation for row in receipt)
+          (work / "evidence/AUDIT-SCOPE.json").write_text(json.dumps({
+              "sourceCommit": source, "sourceTree": tree, "carrierInvocation": invocation,
+              "observerSource": os.environ["AUDIT_HARNESS"], "workflowCommit": os.environ["GITHUB_SHA"],
+              "qualificationRun": qualification, "manifestSha256": digest(media / "RELEASE-MANIFEST.json"),
+              "installSha256": manifest["packages"]["Install.pkg"]["sha256"],
+              "removeSha256": manifest["packages"]["Remove.pkg"]["sha256"],
+              "host": subprocess.check_output(["sw_vers", "-productVersion"], text=True).strip(),
+              "suite": os.environ["MRK_UI_SUITE"], "privateSandbox": True,
+          }, indent=2) + "\n")
+          PYTHON
+          unset GH_TOKEN
+          python3 -I -B desktop/tools/macos_release_ui.py install "$media" "$work" --suite "$MRK_UI_SUITE"
+      - name: Launch the signed app before connecting the UI driver
+        run: |
+          set -euo pipefail
+          /usr/sbin/screencapture -x "$MRK_UI_WORK/evidence/before-app-launch.png"
+          date -u '+%Y-%m-%dT%H:%M:%SZ' > "$MRK_UI_WORK/evidence/app-launch-at.txt"
+          /usr/bin/open -a '/Applications/Mobile Release Kit.app'
+          sleep 6
+          /usr/sbin/screencapture -x "$MRK_UI_WORK/evidence/before-ui-driver.png"
+      - name: Start the same-runner observer with a one-time bearer
+        id: observer
+        run: |
+          set -euo pipefail
+          umask 077
+          python -I -B - <<'PY'
+          import hashlib, json, os, secrets
+          from pathlib import Path
+          work = Path(os.environ['MRK_UI_WORK'])
+          token = secrets.token_hex(32)
+          (work / 'token').write_text(token + '\n')
+          previous = sorted(map(str, Path(os.environ['RUNNER_TEMP']).glob('ui-session-*/connection.json')))
+          (work / 'previous-sessions.json').write_text(json.dumps(previous))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('token-digest=' + hashlib.sha256(token.encode('ascii')).hexdigest() + '\n')
+          PY
+          (
+            set +e
+            python3 -I -B desktop/tools/macos_release_ui.py observe "$RUNNER_TEMP/signed-ui-media" "$MRK_UI_WORK" \
+              --action "$GITHUB_WORKSPACE/ui-action-source" --suite "$MRK_UI_SUITE"
+            printf '%s\n' "$?" > "$MRK_UI_WORK/observer-status"
+          ) > "$MRK_UI_WORK/evidence/observer.log" 2>&1 &
+      - uses: ui-test-actions/ui-test-actions@0c818c5d72e8c30c59bd1287c330a40392bf8e89 # v3.0.1
+        with:
+          target: macos
+          transport: local
+          token-sha256: ${{ steps.observer.outputs.token-digest }}
+          duration-minutes: '15'
+          startup-timeout-seconds: '180'
+      - name: Admit the single fresh driver for the reopened signed app
+        id: reopen
+        if: ${{ !cancelled() && steps.observer.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          request="$MRK_UI_WORK/reopen-token-digest"
+          if [[ -f "$request" ]]; then
+            IFS= read -r digest < "$request"
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            printf 'token-digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: ui-test-actions/ui-test-actions@0c818c5d72e8c30c59bd1287c330a40392bf8e89 # v3.0.1
+        if: ${{ !cancelled() && steps.reopen.outputs.token-digest != '' }}
+        with:
+          target: macos
+          transport: local
+          token-sha256: ${{ steps.reopen.outputs.token-digest }}
+          duration-minutes: '5'
+          startup-timeout-seconds: '180'
+      - name: Require the original UI observer result
+        if: ${{ !cancelled() && steps.observer.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          for ((waited=0; waited<10; waited++)); do
+            [[ ! -f "$MRK_UI_WORK/observer-status" ]] || break
+            sleep 1
+          done
+          python3 -I -B desktop/tools/macos_release_ui.py require "$RUNNER_TEMP/signed-ui-media" "$MRK_UI_WORK" --suite "$MRK_UI_SUITE"
+      - name: Retain UI evidence from synthetic sessions only
+        id: evidence
+        if: ${{ !cancelled() && env.MRK_UI_WORK != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-release-ui-${{ env.RELEASE_SOURCE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_UI_WORK }}/evidence
+          if-no-files-found: error
+          retention-days: 30
+      - name: Retry UI evidence transfer on an upload failure
+        if: ${{ !cancelled() && steps.evidence.outcome == 'failure' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-release-ui-recovered-${{ env.RELEASE_SOURCE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_UI_WORK }}/evidence
+          if-no-files-found: error
+          retention-days: 30
