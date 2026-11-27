@@ -2,6 +2,11 @@ name: Private Google Play authentication and read boundaries
 
 on:
   workflow_dispatch:
+    inputs:
+      read_tracks:
+        type: boolean
+        description: Read tracks through one uncommitted edit on the registered sandbox app
+        default: false
 
 permissions:
   contents: read
@@ -40,6 +45,7 @@ jobs:
           create_credentials_file: false
           export_environment_variables: false
       - name: Require anonymous and invalid authentication to fail closed on a GET
+        if: ${{ !inputs.read_tracks }}
         env:
           PLAY_TOKEN: ${{ steps.auth.outputs.access_token }}
         run: |
@@ -89,3 +95,8 @@ jobs:
           if results["federated"]["http"] not in (400, 403, 404):
               raise SystemExit("read departed from the nonexistent edit boundary")
           PY
+      - name: Read registered sandbox tracks and discard the uncommitted edit
+        if: inputs.read_tracks
+        env:
+          PLAY_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: python3 -I -B play-readback.py
