@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  TOOLING_SHA: ba2bf94c93019e0721958cd212d18b6d733db2b6
+  TOOLING_SHA: 1b0a5442277553f8d4dd18d72f9b24c6a1463eb6
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 
 jobs:
@@ -38,7 +38,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$TOOLING_SHA"
           PYTHONPATH="$PWD/src:$PWD/tests" "$PYTHON" -B -m unittest \
             unit.test_ios_profile_authority unit.test_ios_profile_trust unit.test_ios_entitlements \
-            unit.test_ios_signing_reuse unit.test_ios_artifact unit.test_profile_process_owner desktop.test_ios_archive
+            unit.test_ios_signing_reuse unit.test_ios_artifact unit.test_ios_upload_validation \
+            unit.test_ios_current_tools_macos unit.test_profile_process_owner desktop.test_ios_archive
 
   signed-archive:
     if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main'
