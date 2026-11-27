@@ -7,13 +7,16 @@ import os
 from pathlib import Path
 import re
 import sys
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tooling/src"))
 
+from mobile_release import ios_profile_auth
 from mobile_release.config import ReleaseConfig
 from mobile_release.credentials import validate_signing_material
 from mobile_release.errors import ValidationError
+from mobile_release.ios_entitlements import load_plist_dictionary
 from mobile_release.ios_profiles import AUTHENTICATION_ERROR, decode_authenticated_profile
 
 BUNDLE_ID = "io.github.apdelrahman1911.mrksandbox0213"
@@ -22,6 +25,38 @@ SIGNING_NAMES = (
     "MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD",
     "MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64",
 )
+
+
+def report_cms_failure(content):
+    """Locate a rejection without granting the diagnostic any acceptance authority."""
+    trust = ios_profile_auth.verify_profile_signer
+    stage = "structure"
+
+    def check_trust(signer, chain):
+        nonlocal stage
+        stage = "apple-profile-signer-trust"
+        trust(signer, chain)
+
+    ios_profile_auth.verify_profile_signer = check_trust
+    envelope = "outer"
+    try:
+        for envelope in ("outer", "inner"):
+            stage = "structure"
+            ios_profile_auth.cms_payload_and_certificates(content)
+            stage = "signature-or-signed-content"
+            with TemporaryDirectory(prefix="profile-cms-evidence-") as directory:
+                payload = ios_profile_auth.verify_cms(content, Path(directory))
+            if envelope == "outer":
+                stage = "authoritative-envelope"
+                content = load_plist_dictionary(payload).get("DER-Encoded-Profile")
+                if type(content) is not bytes:
+                    raise ValidationError("missing authoritative envelope")
+    except Exception:
+        print(f"apple-profile-diagnostic: {envelope}/{stage}", flush=True)
+    else:
+        print("apple-profile-diagnostic: both envelope checks passed outside original custody", flush=True)
+    finally:
+        ios_profile_auth.verify_profile_signer = trust
 
 
 def authenticate_profile(value):
@@ -38,6 +73,8 @@ def authenticate_profile(value):
             "modern iOS profile requires its authoritative DER-Encoded-Profile; legacy-only profiles are unsupported":
                 "missing-authoritative-profile",
         }.get(str(error), "authenticated-decoder-rejected-profile")
+        if reason == "cms-signature-or-issuer":
+            report_cms_failure(encoded)
         raise SystemExit(f"apple-profile: {reason}") from None
 
 
