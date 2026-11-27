@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [vault-profile, installation-audit, git-auth-boundaries]
+        suite: [vault-profile, vault-backup, artifact-scope]
     env:
       MRK_UI_SUITE: ${{ matrix.suite }}
       RELEASE_SOURCE: 7e2b0eaa4e320f72a82468c84d4c61e322dbe7fc
@@ -147,6 +147,36 @@ jobs:
           PYTHON
           unset GH_TOKEN
           python3 -I -B desktop/tools/macos_release_ui.py install "$media" "$work" --suite "$MRK_UI_SUITE"
+      - name: Admit the existing private signed Android fixture as test data
+        if: matrix.suite == 'artifact-scope'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          gh api repos/Apdelrahman1911/mobile-release-kit-sandbox-0213/actions/artifacts/15184900899/zip > "$MRK_UI_WORK/sandbox-app.zip"
+          python -I -B - <<'PYTHON'
+          import hashlib, json, os, zipfile
+          from pathlib import Path
+          work = Path(os.environ["MRK_UI_WORK"])
+          source = work / "sandbox-app.zip"
+          expected = "9928bb36ae247a1baa8a5f3de21ee34baf61af32ec6c3efa39a827cd77233670"
+          assert source.stat().st_size == 12359 and hashlib.sha256(source.read_bytes()).hexdigest() == expected
+          with zipfile.ZipFile(source) as archive:
+              assert sorted(archive.namelist()) == ["ANDROID-SIGNING.json","SHA256SUMS","app-release.aab","app-release.apk"]
+              signed = json.loads(archive.read("ANDROID-SIGNING.json"))
+              assert signed["aabVerified"] is True and signed["run"] == "45970117029"
+              assert signed["commit"] == "4776b8eb00cbe431ee998320498e5f66fc2ae7f6"
+              body = archive.read("app-release.aab")
+              assert 0 < len(body) < 1024 * 1024
+              leaf = hashlib.sha256(body).hexdigest()
+              assert f"{leaf}  app-release.aab" in archive.read("SHA256SUMS").decode("ascii").splitlines()
+              (work / "app-release.aab").write_bytes(body)
+              (work / "malformed.aab").write_bytes(b"qualification file with intentionally invalid archive structure\n")
+              (work / "evidence/ARTIFACT-INPUT.json").write_text(json.dumps({
+                  "githubArtifact":15184900899, "archiveSha256":expected, "aabSha256":leaf,
+                  "packageId":signed["packageId"], "sourceRun":signed["run"]})+"\n")
+          PYTHON
       - name: Launch the signed app before connecting the UI driver
         run: |
           set -euo pipefail

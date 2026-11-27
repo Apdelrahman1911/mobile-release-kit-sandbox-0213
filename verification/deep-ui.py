@@ -50,6 +50,8 @@ SUITE_SCENARIOS = {
     "vault-lifecycle": {"native-console-admission", "project-picker-and-saved-config", "vault-cancel-lock-reopen"},
     "installation-audit": {"native-console-admission", "project-picker-and-saved-config", "installation-read-only-correspondence"},
     "git-auth-boundaries": {"native-console-admission", "project-picker-and-saved-config", "github-malformed-repository-refusal"},
+    "artifact-scope": {"native-console-admission", "project-picker-and-saved-config", "aab-readback-and-malformed-refusal"},
+    "vault-backup": {"native-console-admission", "project-picker-and-saved-config", "vault-backup-restore-unassigned"},
     "vault-profile": {"native-console-admission", "project-picker-and-saved-config", "vault-profile-save-bind-unlock"},
     "reopen-projects": {"native-console-admission", "project-picker-and-saved-config", "version-cancel-save-quit-reopen",
                         "project-switch-and-cli-isolation"},
@@ -177,8 +179,8 @@ def install(media, work, suite):
     finally:
         detached = detach_install_media(mount, work / "evidence")
     need(detached == 0, "installer-mounted-media-still-busy")
-    project = work / ("MRK Verification iOS" if suite == "vault-profile" else "MRK Verification Android")
-    if suite == "vault-profile":
+    project = work / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup"} else "MRK Verification Android")
+    if suite in {"vault-profile", "vault-backup"}:
         fixture = json.loads(Path("desktop/native/macos-normal-ui/MRKNormalAppUITests/Fixtures/normal-persistence-v1.json").read_bytes())
         for relative, encoded in fixture["files"].items():
             if relative.startswith("project/") or relative == "sources/synthetic.mobileprovision":
@@ -246,7 +248,9 @@ class UI:
             nodes = found["nodes"]
         else:
             found = self.command("tree.snapshot", limit=300)
-            if region in {"Local Git action status", "Review local Git change"} and found["truncated"]:
+            if (region in {"Local Git action status", "Review local Git change", "Explicit private-input review",
+                           "Encrypted backup and restore", "Inspect selected artifact bytes", "Artifact byte inspection result",
+                           "Confirm selected artifact inspection"} or region.startswith("Private input · ")) and found["truncated"]:
                 found = self.command("tree.snapshot", limit=800)
             parents = [row for row in found["nodes"] if row["name"] == region and row["visible"]]
             need(len(parents) == 1, f"missing-or-ambiguous-region-{region}")
@@ -512,7 +516,7 @@ def observe(work, action, media, suite):
     connection, client = open_session(work, action)
     capabilities = json.loads(client.fetch("/v2/capabilities"))
     ui = UI(client, evidence, capabilities["screen"])
-    project = work / ("MRK Verification iOS" if suite == "vault-profile" else "MRK Verification Android")
+    project = work / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup"} else "MRK Verification Android")
     original = {path.relative_to(project): file_hash(path) for path in project.rglob("*")
                 if path.is_file() and ".git" not in path.relative_to(project).parts}
 
@@ -566,7 +570,7 @@ def observe(work, action, media, suite):
         ui.pick(project)
         ui.click("Project details & saved observations", contains=True)
         ui.node(str(project), category="statictext")
-        if suite == "vault-profile":
+        if suite in {"vault-profile", "vault-backup"}:
             # The real iOS identity is also shown in Apple setup. This is a
             # readback under the exact selected path, so identical labels are
             # allowed. No action targets either result.
@@ -578,7 +582,7 @@ def observe(work, action, media, suite):
         if check_version:
             ui.click("Edit version & build number")
             ui.click("Open saved version editor", category="button")
-            version = "Values: 1.2.3 · Build 7." if suite == "vault-profile" else "Values: 1.0.0 · Build 1."
+            version = "Values: 1.2.3 · Build 7." if suite in {"vault-profile", "vault-backup"} else "Values: 1.0.0 · Build 1."
             ui.node(version, category="statictext", contains=True)
         need(all(file_hash(project / name) == digest for name, digest in original.items()), "project-originals")
 
@@ -743,6 +747,8 @@ def observe(work, action, media, suite):
                 until(assignment_ready, 45, "original-record-save-did-not-confirm-durability-and-cleanup")
             finally:
                 save()
+            if suite == "vault-backup":
+                return state
             ui.click("Assess and assign…", category="button", region=stored_profile)
 
             def bind_preview():
@@ -761,6 +767,23 @@ def observe(work, action, media, suite):
                 return facts["firstAssignment"]["confirmation"]
 
             until(bind_preview, 35, "original-assignment-preview-not-observed")
+
+            def enabled_confirmation():
+                nodes = ui.command("tree.snapshot", limit=800)["nodes"]
+                groups = [row["id"] + "." for row in nodes if row["visible"] and
+                          row["name"] == "Explicit private-input review"]
+                if len(groups) != 1:
+                    return False
+                buttons = [row for row in nodes if row["id"].startswith(groups[0]) and row["visible"] and
+                           row["role"] == "button" and row["name"] == "Assign to this context"]
+                facts["confirmationAdmission"] = {"matchingControls": len(buttons),
+                                                  "enabled": len(buttons) == 1 and buttons[0]["enabled"]}
+                return facts["confirmationAdmission"]["enabled"]
+
+            try:
+                until(enabled_confirmation, 30, "exact-assignment-confirmation-never-became-enabled")
+            finally:
+                save()
             ui.click("Assign to this context", category="button", region="Explicit private-input review")
             await_status("Assigned to current submitted context")
             need(read_vault_state(with_profile=True) == state, "profile-bind-changed-encrypted-bytes")
@@ -788,13 +811,58 @@ def observe(work, action, media, suite):
         await_status("Encrypted vault · unlocked")
         initial = read_vault_state()
         facts["createdOwnedEmptyVault"] = True
-        with_profile = suite == "vault-profile"
+        with_profile = suite in {"vault-profile", "vault-backup"}
+        def backup_round_trip(known):
+            backup, code = work / "backup-destination", work / "code-destination"
+            backup.mkdir(mode=0o700)
+            code.mkdir(mode=0o700)
+            ui.click("Back up…", category="button", region=stored_profile)
+            first_title = "Choose a folder for the encrypted signing backup"
+            second_title = "Choose a different folder for the recovery code"
+            ui.node(first_title, contains=True)
+            ui.choose_path(backup, first_title)
+            ui.node("Keep the recovery code separate from the encrypted backup.", contains=True)
+            ui.choose_path(code, second_title)
+            await_status("Backup saved")
+            pair = []
+            for folder in (backup, code):
+                paths = list(folder.iterdir())
+                need(len(paths) == 1, "backup-pair-roster")
+                item = paths[0]
+                info = item.lstat()
+                need(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+                     and stat.S_IMODE(info.st_mode) == 0o600 and 0 < info.st_size <= 1024 * 1024, "backup-pair-private-custody")
+                pair.append((item, file_hash(item)))
+            need(profile_canary not in pair[0][0].read_bytes() and read_vault_state(with_profile=True) == known,
+                 "backup-changed-originals-or-exposed-profile")
+            facts["encryptedBackupAndSeparateCode"] = True
+            save()
+            ui.click("Restore a backup…", category="button", region="Encrypted backup and restore")
+            for title, (item, _) in zip(("Choose your encrypted signing backup", "Choose the matching recovery code file"), pair, strict=True):
+                ui.node(title, contains=True)
+                ui.choose_path(item, title)
+            await_status("Restore status")
+            until(lambda: sum(row["visible"] and row["text"] == "Not assigned to the current draft" for row in
+                                ui.command("tree.snapshot", limit=800)["nodes"]) == 2,
+                  45, "restored-copy-not-observed-as-separate-unassigned-record")
+            observed = read_vault_state(with_profile=2)
+            need(observed[0] == known[0] and all(observed[1].get(key) == value for key,value in known[1].items()),
+                 "restore-replaced-original-vault-record")
+            need(all(file_hash(item) == expected for item,expected in pair)
+                 and all(file_hash(project / name) == expected for name,expected in original.items()),
+                 "restore-mutated-backup-inputs-or-project")
+            facts["restoreAddedNewUnassignedRecord"] = True
+
         if with_profile:
             source_hash = file_hash(profile_file)
             choose_option("Platform", "iOS", 1)
             choose_option("Release stage", "Candidate / internal testing", 0)
             choose_option("Input purpose", "Build / signing only", 1)
             initial = save_profile()
+        if suite == "vault-backup":
+            backup_round_trip(initial)
+            need(file_hash(profile_file) == source_hash, "original-profile-source-changed")
+            return
         ui.click("Lock vault…", category="button")
         ui.click("Go back", category="button", region="Confirm private-input lock")
         await_status("Encrypted vault · unlocked")
@@ -855,6 +923,55 @@ def observe(work, action, media, suite):
              "github-input-refusal-wrote-project")
         results["gitInputRefusals"] = {"malformedTargetNoDeviceCode": True, "malformedTargetNoTokenEntry": True,
                                        "emptyClearsDraft": True, "projectInputsUnchanged": True}
+
+    def aab_readback():
+        ui.page("Build files")
+        consent = "Confirm selected artifact inspection"
+        report = "Artifact byte inspection result"
+        title = "Choose an Android App Bundle to inspect"
+        facts = results["artifactInspection"] = {}
+
+        def inspect(path):
+            input_digest = file_hash(path)
+            ui.click("Choose AAB", category="button")
+            ui.node(title, contains=True)
+            ui.choose_path(path, title)
+            ui.node(path.name, category="statictext", contains=True)
+            ui.click("Review artifact inspection", category="button")
+            ui.node("Inspect these selected inputs?", category="heading")
+            _, start = ui.node("Inspect selected bytes", category="button", region=consent)
+            need(not start["enabled"], "artifact-inspection-enabled-without-consent")
+            ui.click("I understand this inspects only the selected bytes", category="checkbox", contains=True, region=consent)
+            ui.click("Inspect selected bytes", category="button", region=consent)
+            until(lambda: any(row["visible"] and row["name"] == "Recorded artifact checks" for row in
+                  ui.command("tree.snapshot", limit=800)["nodes"]), 55, "original-artifact-check-report-unavailable")
+            ui.node(input_digest, category="statictext", contains=True, region=report)
+            need(file_hash(path) == input_digest and
+                 all(file_hash(project / name) == value for name,value in original.items()),
+                 "read-only-artifact-inspection-mutated-input")
+            nodes = ui.command("tree.snapshot", limit=800)["nodes"]
+            parents = [row["id"] + "." for row in nodes if row["visible"] and row["name"] == report]
+            need(len(parents) == 1, "ambiguous-artifact-report")
+            return {row["name"] or row["text"] for row in nodes if row["visible"] and row["id"].startswith(parents[0])}
+
+        ui.click("Choose AAB", category="button")
+        ui.node(title, contains=True)
+        ui.click("Cancel", category="button")
+        _, review = ui.node("Review artifact inspection", category="button")
+        need(not review["enabled"], "cancelled-artifact-picker-retained-inspection-input")
+        facts["pickerCancelLeftNoInput"] = True
+        rows = inspect(work / "app-release.aab")
+        need("Manifest metadata" in rows and "Saved application identity comparison" in rows
+             and "Passed this check" in rows, "report-missing-independent-artifact-checks")
+        facts["genuineAabBytesInspected"] = True
+        save()
+        ui.click("Discard selection and review", category="button")
+        _, review = ui.node("Review artifact inspection", category="button")
+        need(not review["enabled"], "discard-retained-original-review")
+        rows = inspect(work / "malformed.aab")
+        need("Package or archive structure" in rows and "Failed this check" in rows
+             and any("malform" in row.lower() for row in rows), "malformed-archive-not-reported-as-failed")
+        facts["malformedAabRejectedWithoutChangingInputs"] = True
 
     def permission_lifecycle():
         ui.page("Project settings")
@@ -1449,13 +1566,15 @@ def observe(work, action, media, suite):
             "git-index": ("git-index-review-stage-unstage", git_observation),
             "vault-lifecycle": ("vault-cancel-lock-reopen", vault_journey),
             "vault-profile": ("vault-profile-save-bind-unlock", vault_journey),
+            "vault-backup": ("vault-backup-restore-unassigned", vault_journey),
+            "artifact-scope": ("aab-readback-and-malformed-refusal", aab_readback),
             "installation-audit": ("installation-read-only-correspondence", installation_audit),
             "git-auth-boundaries": ("github-malformed-repository-refusal", github_input_boundaries),
         }
         if suite in independent_journeys:
             name, journey = independent_journeys[suite]
             if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
-                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "installation-audit", "git-auth-boundaries"})):
+                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "artifact-scope", "installation-audit", "git-auth-boundaries"})):
                     scenario(name, journey)
                 else:
                     scenarios[name] = dict(status="Blocked", reason="Fixture project selection failed")
