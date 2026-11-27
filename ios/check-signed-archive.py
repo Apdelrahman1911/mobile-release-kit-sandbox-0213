@@ -1,0 +1,105 @@
+"""Sign and re-validate the private synthetic project using the actual build owners."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tooling/src"))
+
+from mobile_release.build_inputs import invocation_custody
+from mobile_release.config import ReleaseConfig
+from mobile_release.credentials import materialize_build_inputs, validate_signing_material
+from mobile_release.errors import ValidationError
+from mobile_release.ios import run_ios_build, validate_ipa
+from mobile_release.ios_artifacts import inspect_ios_artifact_set, snapshot_ios_artifacts
+from mobile_release.ios_profiles import decode_authenticated_profile
+from mobile_release.local_signing import local_signing_lease
+from mobile_release.preflight import _credential_environment
+
+BUNDLE = "io.github.apdelrahman1911.mrksandbox0213"
+TEAM = "7CGZ2343AA"
+CERTIFICATE = "9adccfd0c79bd48b2d9dad7d14ced8228fb054f8f728c7e8cf4811e19f9cfbd4"
+
+
+def stage(value):
+    print(f"MRK_SIGNED_FIXTURE {value}", flush=True)
+
+
+def run(evidence):
+    stage("profile")
+    config_path = ROOT / "ios/release/mobile-release.json"
+    data = json.loads(config_path.read_bytes())
+    if (data["ios"]["bundleId"] != BUNDLE or os.environ["MOBILE_RELEASE_APPLE_TEAM_ID"] != TEAM
+            or os.environ["MOBILE_RELEASE_APPLE_DISTRIBUTION_CERTIFICATE_SHA256"] != CERTIFICATE):
+        raise ValidationError("sandbox identity differs")
+    data["ios"].update(teamId=TEAM, distributionCertificateSha256=CERTIFICATE)
+    config = ReleaseConfig(config_path, ROOT / "ios", data)
+    values = {name: os.environ.pop(name) for name in (
+        "MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_BASE64", "MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD",
+        "MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64",
+    )}
+    raw_profile = base64.b64decode(values["MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64"], validate=True)
+    profile = decode_authenticated_profile(raw_profile)
+    if (profile.get("TeamIdentifier") != [TEAM] or
+            profile["Entitlements"]["application-identifier"] != f"{TEAM}.{BUNDLE}"):
+        raise ValidationError("authenticated sandbox profile identity differs")
+    stage("credential-pair")
+    rows = validate_signing_material(config, values=values, platforms=("ios",))
+    checks = {row.code: row.status.value for row in rows}
+    if checks != {"credential-material.apple-p12": "PASS", "credential-material.apple-profile": "PASS"}:
+        raise ValidationError("sandbox signing material rejected")
+    for index, mutation in enumerate((raw_profile + b"\0", raw_profile[:-1],
+                                      raw_profile[:-1] + bytes([raw_profile[-1] ^ 1]))):
+        try:
+            decode_authenticated_profile(mutation)
+        except ValidationError:
+            stage(f"profile-mutation-{index}-rejected")
+        else:
+            raise ValidationError("mutated profile was accepted")
+    stage("signing-lease")
+    with invocation_custody(config.root, mode="build") as invocation:
+        with local_signing_lease(cancellation=invocation.cancellation) as lease:
+            with invocation.project(signing_lease=lease):
+                with invocation.materialization(signing_lease=lease) as child:
+                    with materialize_build_inputs(config, values=values, platforms=("ios",), prepare_ios_signing=True,
+                                                  signing_lease=lease, build_inputs=child) as environment:
+                        with _credential_environment(environment, invocation=invocation):
+                            stage("archive-and-export")
+                            artifacts = run_ios_build(config, signed=True, signing_session=lease.active)
+    stage("signing-cleanup-confirmed")
+    release = config.release_version()
+    stage("archive-pair")
+    with snapshot_ios_artifacts(artifacts) as snapshot:
+        inspect_ios_artifact_set(snapshot, expected_bundle_id=BUNDLE, release=release, symbols_policy="disabled")
+        snapshot.assert_unchanged()
+    stage("reimport")
+    ipa = artifacts["ios-ipa"]
+    digest = hashlib.file_digest(ipa.open("rb"), "sha256").hexdigest()
+    with tempfile.TemporaryDirectory(prefix="mrk-ios-reimport-") as scratch:
+        imported = Path(scratch) / "reimported.ipa"
+        shutil.copyfile(ipa, imported)
+        with imported.open("rb") as contents:
+            if hashlib.file_digest(contents, "sha256").hexdigest() != digest:
+                raise ValidationError("reimport bytes differ")
+        report = validate_ipa(imported, expected_bundle_id=BUNDLE, expected_team_id=TEAM,
+                              expected_fingerprint=CERTIFICATE, release=release, require_tools=True)
+    results = {row.code: row.status.value for row in report}
+    if not results or any(value != "PASS" for value in results.values()):
+        raise ValidationError("reimported IPA validation findings did not all pass")
+    evidence.write_text(json.dumps({
+        "commit":os.environ["GITHUB_SHA"], "tooling":os.environ["TOOLING_SHA"], "run":os.environ["GITHUB_RUN_ID"],
+        "teamId":TEAM, "bundleId":BUNDLE, "distributionCertificateSha256":CERTIFICATE,
+        "profileSha256":hashlib.sha256(raw_profile).hexdigest(), "ipaSha256":digest,
+        "credentialChecks":checks, "reimportChecks":results, "rejectedProfileMutations":3,
+        "archiveCorrespondence":True, "signingCleanupConfirmed":True,
+    }, sort_keys=True) + "\n")
+    stage("verified")
+
+
+if __name__ == "__main__":
+    run(Path(sys.argv[1]))

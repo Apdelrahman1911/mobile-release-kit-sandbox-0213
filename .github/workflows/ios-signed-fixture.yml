@@ -1,0 +1,94 @@
+name: Private iOS signing and archive verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TOOLING_SHA: 7d538fe8c113f09212b3cb6059b6554a14e886b8
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+
+jobs:
+  regressions:
+    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: ${{ env.TOOLING_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        id: python
+        with:
+          python-version: '3.12'
+      - name: Run the actual targeted profile, artifact, and SDK regression modules
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TOOLING_SHA"
+          PYTHONPATH="$PWD/src:$PWD/tests" "$PYTHON" -B -m unittest \
+            unit.test_ios_profile_authority unit.test_ios_profile_trust unit.test_ios_entitlements \
+            unit.test_ios_signing_reuse unit.test_ios_artifact unit.test_profile_process_owner desktop.test_ios_archive
+
+  signed-archive:
+    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 18
+    environment: mobile-candidate
+    steps:
+      - name: Require the exact disposable hosted Apple toolchain
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = arm64
+          test "$(xcodebuild -version)" = $'Xcode 26.3\nBuild version 17C529'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: ${{ env.TOOLING_SHA }}
+          path: tooling
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        id: python
+        with:
+          python-version: '3.12'
+      - name: Authenticate credentials, sign, export, and validate the exact reimported IPA
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+          MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_BASE64 }}
+          MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD }}
+          MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64 }}
+          MOBILE_RELEASE_APPLE_TEAM_ID: ${{ vars.MOBILE_RELEASE_APPLE_TEAM_ID }}
+          MOBILE_RELEASE_APPLE_DISTRIBUTION_CERTIFICATE_SHA256: ${{ vars.MOBILE_RELEASE_APPLE_DISTRIBUTION_CERTIFICATE_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ulimit -c 0
+          test "$(git -C tooling rev-parse HEAD)" = "$TOOLING_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir "$RUNNER_TEMP/ios-signed-evidence"
+          export PATH="/opt/homebrew/opt/openssl@3/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+          log=$(mktemp "$RUNNER_TEMP/ios-fixture-signing.XXXXXXXX")
+          trap 'rm -f "$log"' EXIT
+          result=0
+          "$PYTHON" -I -B ios/check-signed-archive.py "$RUNNER_TEMP/ios-signed-evidence/IOS-SIGNED.json" > "$log" 2>&1 || result=$?
+          rg '^MRK_SIGNED_FIXTURE [a-z0-9-]+$' "$log" || true
+          exit "$result"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: success()
+        with:
+          name: ios-signed-fixture-${{ github.sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/ios-signed-evidence/IOS-SIGNED.json
+          if-no-files-found: error
+          retention-days: 7
