@@ -33,6 +33,7 @@ def report_cms_failure(content):
     require = ios_profile_auth.require
     stage = "structure"
     predicate = None
+    digest_policy = None
 
     def check_trust(signer, chain):
         nonlocal stage
@@ -40,11 +41,19 @@ def report_cms_failure(content):
         trust(signer, chain)
 
     def observe_structure(condition):
-        nonlocal predicate
+        nonlocal predicate, digest_policy
         if not condition:
             # This is a source line from the pinned validator, never a
             # parameter, certificate field, file name, or exception payload.
-            predicate = sys._getframe(1).f_lineno
+            frame = sys._getframe(1)
+            predicate = frame.f_lineno
+            if frame.f_code.co_name == "digest" and predicate == 65:
+                fields = frame.f_locals["algorithm"]
+                if not 1 <= len(fields) <= 2 or fields[0][0] != 6:
+                    digest_policy = "algorithm-identifier-shape"
+                else:
+                    oid = frame.f_locals["content"](fields[0])
+                    digest_policy = "sha1" if oid == bytes.fromhex("2b0e03021a") else "outside-sha2-allowlist"
         require(condition)
 
     ios_profile_auth.verify_profile_signer = check_trust
@@ -66,6 +75,8 @@ def report_cms_failure(content):
         print(f"apple-profile-diagnostic: {envelope}/{stage}", flush=True)
         if predicate is not None:
             print(f"apple-profile-diagnostic: pinned validator predicate line {predicate}", flush=True)
+        if digest_policy is not None:
+            print(f"apple-profile-diagnostic: digest policy {digest_policy}", flush=True)
     else:
         print("apple-profile-diagnostic: both envelope checks passed outside original custody", flush=True)
     finally:
