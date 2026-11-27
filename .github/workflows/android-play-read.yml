@@ -1,0 +1,91 @@
+name: Private Google Play authentication and read boundaries
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  play-read:
+    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: mobile-candidate
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Require hosted execution and the exact sandbox service identity
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          PROVIDER: ${{ vars.MOBILE_RELEASE_GOOGLE_WIF_PROVIDER }}
+          ACCOUNT: ${{ vars.MOBILE_RELEASE_GOOGLE_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$ACCOUNT" = mrk-play-sandbox@noble-vortex-430322-u9.iam.gserviceaccount.com
+          test "$PROVIDER" = projects/123465763/locations/global/workloadIdentityPools/mrk-github-sandbox/providers/github-actions
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        id: auth
+        with:
+          workload_identity_provider: ${{ vars.MOBILE_RELEASE_GOOGLE_WIF_PROVIDER }}
+          service_account: ${{ vars.MOBILE_RELEASE_GOOGLE_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_lifetime: 300s
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Require anonymous and invalid authentication to fail closed on a GET
+        env:
+          PLAY_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          python3 -I -B - <<'PY'
+          from http.client import HTTPSConnection
+          import json
+          import os
+          from pathlib import Path
+
+          bundle = "io.github.apdelrahman1911.mrksandbox0213"
+          config = json.loads(Path("release/mobile-release.json").read_bytes())
+          if config["android"]["applicationId"] != bundle:
+              raise SystemExit("fixture application identity differs")
+          path = f"/androidpublisher/v3/applications/{bundle}/edits/mrk-read-boundary-no-such-edit/tracks"
+          known_reasons = {"authError", "required", "forbidden", "notFound", "permissionDenied",
+                           "applicationNotFound", "editNotFound", "invalidEditId", "SERVICE_DISABLED"}
+          statuses = {"UNAUTHENTICATED", "PERMISSION_DENIED", "NOT_FOUND", "INVALID_ARGUMENT"}
+
+          def get(token):
+              connection = HTTPSConnection("androidpublisher.googleapis.com", timeout=15)
+              try:
+                  headers = {"Accept":"application/json"}
+                  if token is not None:
+                      headers["Authorization"] = "Bearer " + token
+                  connection.request("GET", path, headers=headers)
+                  reply = connection.getresponse()
+                  raw = reply.read(8193)
+                  if len(raw) > 8192:
+                      raise SystemExit("Play returned an oversized error")
+                  body = json.loads(raw)
+                  error = body.get("error", {})
+                  reasons = [item.get("reason") for row in ("errors", "details")
+                             for item in error.get(row, []) if isinstance(item, dict)]
+                  return {"http":reply.status, "status":error.get("status") if error.get("status") in statuses else None,
+                          "reasons":sorted(known_reasons.intersection(reasons))}
+              finally:
+                  connection.close()
+
+          token = os.environ.pop("PLAY_TOKEN")
+          if not token:
+              raise SystemExit("missing short-lived authentication")
+          results = {"anonymous":get(None), "invalid":get("mrk-invalid-token"), "federated":get(token)}
+          print(json.dumps(results, sort_keys=True), flush=True)
+          if [results[k]["http"] for k in ("anonymous", "invalid")] != [401, 401]:
+              raise SystemExit("unexpected unauthenticated Play response")
+          if results["federated"]["http"] not in (400, 403, 404):
+              raise SystemExit("read departed from the nonexistent edit boundary")
+          PY
