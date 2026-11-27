@@ -25,7 +25,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           jq -e '
             .schemaVersion == 1 and .android.enabled == true and
-            .android.applicationId == "org.mrk.fixture" and
+            .android.applicationId == "io.github.apdelrahman1911.mrksandbox0213" and
             .android.identityStatus == "unverified" and .ios.enabled == false and
             .services.androidFirebase == "disabled" and .services.iosFirebase == "disabled"
           ' release/mobile-release.json > /dev/null

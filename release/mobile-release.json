@@ -12,7 +12,7 @@
   "android": {
     "enabled": true,
     "module": ":app",
-    "applicationId": "org.mrk.fixture",
+    "applicationId": "io.github.apdelrahman1911.mrksandbox0213",
     "identityStatus": "unverified"
   },
   "ios": {

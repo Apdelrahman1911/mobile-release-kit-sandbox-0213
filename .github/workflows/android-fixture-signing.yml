@@ -1,0 +1,76 @@
+name: Private Android fixture signing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signed-build:
+    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: mobile-candidate
+    steps:
+      - name: Require a disposable hosted runner
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb
+        with:
+          cache-disabled: true
+          gradle-version: '8.11.1'
+      - name: Create and verify the signed sandbox APK and AAB
+        env:
+          MOBILE_RELEASE_ANDROID_KEYSTORE_BASE64: ${{ secrets.MOBILE_RELEASE_ANDROID_KEYSTORE_BASE64 }}
+          MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD }}
+          MOBILE_RELEASE_ANDROID_KEY_PASSWORD: ${{ secrets.MOBILE_RELEASE_ANDROID_KEY_PASSWORD }}
+          MOBILE_RELEASE_ANDROID_KEY_ALIAS: ${{ vars.MOBILE_RELEASE_ANDROID_KEY_ALIAS }}
+          EXPECTED_CERTIFICATE: ${{ vars.MOBILE_RELEASE_ANDROID_UPLOAD_CERTIFICATE_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ulimit -c 0
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$MOBILE_RELEASE_ANDROID_KEY_ALIAS" = mrk-sandbox-upload
+          [[ "$EXPECTED_CERTIFICATE" =~ ^[a-f0-9]{64}$ ]]
+          work=$(mktemp -d "$RUNNER_TEMP/android-sandbox.XXXXXXXX")
+          trap 'rm -f "$work/upload.p12" "$work/upload.der"; rmdir "$work"' EXIT
+          export MRK_SANDBOX_KEYSTORE="$work/upload.p12"
+          printf '%s' "$MOBILE_RELEASE_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$MRK_SANDBOX_KEYSTORE"
+          unset MOBILE_RELEASE_ANDROID_KEYSTORE_BASE64
+          keytool -exportcert -storetype PKCS12 -keystore "$MRK_SANDBOX_KEYSTORE" \
+            -alias "$MOBILE_RELEASE_ANDROID_KEY_ALIAS" -storepass:env MOBILE_RELEASE_ANDROID_KEYSTORE_PASSWORD \
+            -file "$work/upload.der" >/dev/null
+          test "$(sha256sum "$work/upload.der" | cut -d' ' -f1)" = "$EXPECTED_CERTIFICATE"
+          gradle --no-daemon --max-workers=2 :app:assembleRelease :app:bundleRelease
+          apk=app/build/outputs/apk/release/app-release.apk
+          aab=app/build/outputs/bundle/release/app-release.aab
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          pkg=$("$tools/aapt" dump badging "$apk" | sed -n 's/^package: name=\x27\([^\x27]*\)\x27.*/\1/p')
+          test "$pkg" = io.github.apdelrahman1911.mrksandbox0213
+          actual=$("$tools/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          test "$actual" = "$EXPECTED_CERTIFICATE"
+          jarsigner -verify "$aab" > /dev/null
+          aab_cert=$(keytool -printcert -jarfile "$aab" | sed -n 's/.*SHA256: //p' | tr -d : | tr '[:upper:]' '[:lower:]')
+          test "$aab_cert" = "$EXPECTED_CERTIFICATE"
+          mkdir "$RUNNER_TEMP/android-evidence"
+          cp "$apk" "$aab" "$RUNNER_TEMP/android-evidence/"
+          cd "$RUNNER_TEMP/android-evidence"
+          sha256sum app-release.apk app-release.aab > SHA256SUMS
+          jq -n --arg pkg "$pkg" --arg cert "$actual" --arg commit "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
+            '{packageId:$pkg, signerSha256:$cert, commit:$commit, run:$run, apkVerified:true, aabVerified:true}' > ANDROID-SIGNING.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: android-sandbox-signed-${{ github.sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/android-evidence/
+          if-no-files-found: error
+          retention-days: 7
