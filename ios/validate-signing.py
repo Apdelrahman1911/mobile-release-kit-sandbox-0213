@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
@@ -15,9 +16,10 @@ sys.path.insert(0, str(ROOT / "tooling/src"))
 from mobile_release import ios_profile_auth
 from mobile_release.config import ReleaseConfig
 from mobile_release.credentials import validate_signing_material
+from mobile_release.ios_der import decode_der_dictionary
 from mobile_release.errors import ValidationError
-from mobile_release.ios_entitlements import load_plist_dictionary
-from mobile_release.ios_profiles import AUTHENTICATION_ERROR, decode_authenticated_profile
+from mobile_release.ios_entitlements import correlate_profile, load_plist_dictionary
+from mobile_release.ios_profiles import AUTHENTICATION_ERROR, MAX_PROFILE_BYTES, decode_authenticated_profile, profile_environment, read_profile_bytes
 
 BUNDLE_ID = "io.github.apdelrahman1911.mrksandbox0213"
 SIGNING_NAMES = (
@@ -25,6 +27,41 @@ SIGNING_NAMES = (
     "MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD",
     "MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64",
 )
+
+
+def report_authoritative_profile(content):
+    """Diagnose the Apple-signed inner profile after the original verifier refused."""
+    stage = "untrusted-envelope"
+    try:
+        if not 0 < len(content) <= MAX_PROFILE_BYTES:
+            raise ValueError
+        with TemporaryDirectory(prefix="profile-inner-evidence-") as temporary:
+            directory = Path(temporary)
+            source, output = directory / "input.mobileprovision", directory / "untrusted.plist"
+            source.write_bytes(content)
+            decoded = subprocess.run(
+                ["/usr/bin/security", "cms", "-D", "-i", str(source), "-o", str(output)],
+                env=profile_environment(directory), stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=False,
+            )
+            if decoded.returncode:
+                raise ValueError
+            outer = load_plist_dictionary(read_profile_bytes(output))
+            content = outer.get("DER-Encoded-Profile")
+            stage = "strong-inner-signature-and-apple-signer"
+            original = ios_profile_auth.verify_cms(content, directory)
+            stage = "outer-inner-identity-correlation"
+            inner = decode_der_dictionary(original, profile=True)
+            profile = correlate_profile(outer, inner)
+            teams = profile.get("TeamIdentifier", [])
+            stage = "sandbox-identity"
+            if (type(teams) is not list or len(teams) != 1 or
+                    profile.get("Entitlements", {}).get("application-identifier") != f"{teams[0]}.{BUNDLE_ID}"):
+                raise ValueError
+    except Exception:
+        print(f"apple-profile-diagnostic: separately signed inner profile could not verify {stage}", flush=True)
+    else:
+        print("apple-profile-diagnostic: independently authenticated inner identity matches the sandbox", flush=True)
 
 
 def report_cms_failure(content):
@@ -82,6 +119,8 @@ def report_cms_failure(content):
     finally:
         ios_profile_auth.verify_profile_signer = trust
         ios_profile_auth.require = require
+    if envelope == "outer" and digest_policy == "sha1":
+        report_authoritative_profile(content)
 
 
 def authenticate_profile(value):
