@@ -30,14 +30,25 @@ SIGNING_NAMES = (
 def report_cms_failure(content):
     """Locate a rejection without granting the diagnostic any acceptance authority."""
     trust = ios_profile_auth.verify_profile_signer
+    require = ios_profile_auth.require
     stage = "structure"
+    predicate = None
 
     def check_trust(signer, chain):
         nonlocal stage
         stage = "apple-profile-signer-trust"
         trust(signer, chain)
 
+    def observe_structure(condition):
+        nonlocal predicate
+        if not condition:
+            # This is a source line from the pinned validator, never a
+            # parameter, certificate field, file name, or exception payload.
+            predicate = sys._getframe(1).f_lineno
+        require(condition)
+
     ios_profile_auth.verify_profile_signer = check_trust
+    ios_profile_auth.require = observe_structure
     envelope = "outer"
     try:
         for envelope in ("outer", "inner"):
@@ -53,10 +64,13 @@ def report_cms_failure(content):
                     raise ValidationError("missing authoritative envelope")
     except Exception:
         print(f"apple-profile-diagnostic: {envelope}/{stage}", flush=True)
+        if predicate is not None:
+            print(f"apple-profile-diagnostic: pinned validator predicate line {predicate}", flush=True)
     else:
         print("apple-profile-diagnostic: both envelope checks passed outside original custody", flush=True)
     finally:
         ios_profile_auth.verify_profile_signer = trust
+        ios_profile_auth.require = require
 
 
 def authenticate_profile(value):
