@@ -1,4 +1,5 @@
 """Sign and re-validate the private synthetic project using the actual build owners."""
+import ast
 import base64
 import hashlib
 import json
@@ -28,6 +29,20 @@ CERTIFICATE = "9adccfd0c79bd48b2d9dad7d14ced8228fb054f8f728c7e8cf4811e19f9cfbd4"
 
 def stage(value):
     print(f"MRK_SIGNED_FIXTURE {value}", flush=True)
+
+
+def record_findings(findings):
+    for row in findings:
+        stage(f"finding-{row.code.replace('.', '-')}-{row.status.value.lower()}")
+        if row.status.value == "PASS":
+            continue
+        # Locate a matching fixed error literal without exposing a single byte
+        # of a tool diagnostic, input filename, profile, or temporary output.
+        for module in ("ios", "ios_profiles", "ios_entitlements", "ios_artifacts", "owned_process", "macho"):
+            source = ROOT / f"tooling/src/mobile_release/{module}.py"
+            for literal in ast.walk(ast.parse(source.read_bytes())):
+                if isinstance(literal, ast.Constant) and literal.value == row.message:
+                    stage(f"finding-source-{module.replace('_', '-')}-{literal.lineno}")
 
 
 def run(evidence):
@@ -90,6 +105,7 @@ def run(evidence):
         report = validate_ipa(imported, expected_bundle_id=BUNDLE, expected_team_id=TEAM,
                               expected_fingerprint=CERTIFICATE, release=release, require_tools=True)
     results = {row.code: row.status.value for row in report}
+    record_findings(report)
     if not results or any(value != "PASS" for value in results.values()):
         raise ValidationError("reimported IPA validation findings did not all pass")
     evidence.write_text(json.dumps({

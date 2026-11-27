@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  TOOLING_SHA: 7d538fe8c113f09212b3cb6059b6554a14e886b8
+  TOOLING_SHA: ba2bf94c93019e0721958cd212d18b6d733db2b6
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 
 jobs:
