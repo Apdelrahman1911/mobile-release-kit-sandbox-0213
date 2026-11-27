@@ -2,13 +2,23 @@ name: Sandbox provider and signing checks
 
 on:
   workflow_dispatch:
+    inputs:
+      lane:
+        description: Provider lane to validate
+        type: choice
+        default: all
+        options:
+          - all
+          - google
+          - github
+          - apple
 
 permissions:
   contents: read
 
 jobs:
   google-oidc:
-    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main' && (inputs.lane == 'all' || inputs.lane == 'google')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: mobile-candidate
@@ -49,7 +59,7 @@ jobs:
           echo 'GitHub OIDC exchange and service-account impersonation passed for the Android Publisher scope.'
 
   github-pat-read:
-    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main' && (inputs.lane == 'all' || inputs.lane == 'github')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: mobile-candidate
@@ -89,7 +99,7 @@ jobs:
           PY
 
   apple-signing-inputs:
-    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main' && (inputs.lane == 'all' || inputs.lane == 'apple')
     runs-on: macos-26
     timeout-minutes: 10
     environment: mobile-candidate

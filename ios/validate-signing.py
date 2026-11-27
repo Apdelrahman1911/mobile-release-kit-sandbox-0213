@@ -1,5 +1,6 @@
 """Check the disposable app's real distribution inputs using the pinned core."""
 import base64
+import binascii
 import hashlib
 import json
 import os
@@ -12,7 +13,8 @@ sys.path.insert(0, str(ROOT / "tooling/src"))
 
 from mobile_release.config import ReleaseConfig
 from mobile_release.credentials import validate_signing_material
-from mobile_release.ios_profiles import decode_authenticated_profile
+from mobile_release.errors import ValidationError
+from mobile_release.ios_profiles import AUTHENTICATION_ERROR, decode_authenticated_profile
 
 BUNDLE_ID = "io.github.apdelrahman1911.mrksandbox0213"
 SIGNING_NAMES = (
@@ -20,6 +22,23 @@ SIGNING_NAMES = (
     "MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD",
     "MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64",
 )
+
+
+def authenticate_profile(value):
+    try:
+        encoded = base64.b64decode(value, validate=True)
+    except (ValueError, binascii.Error):
+        raise SystemExit("apple-profile: expected a single-line base64 provisioning profile") from None
+    try:
+        return decode_authenticated_profile(encoded)
+    except ValidationError as error:
+        # Publish fixed diagnoses only. Validator messages can contain input data.
+        reason = {
+            AUTHENTICATION_ERROR: "cms-signature-or-issuer",
+            "modern iOS profile requires its authoritative DER-Encoded-Profile; legacy-only profiles are unsupported":
+                "missing-authoritative-profile",
+        }.get(str(error), "authenticated-decoder-rejected-profile")
+        raise SystemExit(f"apple-profile: {reason}") from None
 
 
 def validate(evidence):
@@ -30,7 +49,7 @@ def validate(evidence):
     data = json.loads(config_path.read_text())
     if data["ios"]["bundleId"] != BUNDLE_ID:
         raise SystemExit("unexpected sandbox iOS bundle ID")
-    profile = decode_authenticated_profile(base64.b64decode(values[SIGNING_NAMES[2]], validate=True))
+    profile = authenticate_profile(values[SIGNING_NAMES[2]])
     teams = profile.get("TeamIdentifier", [])
     if type(teams) is not list or len(teams) != 1 or not re.fullmatch(r"[A-Z0-9]{10}", teams[0]):
         raise SystemExit("authenticated profile does not identify one Apple team")
@@ -50,7 +69,10 @@ def validate(evidence):
     # The fixture's saved identity and Store authority remain unchanged.
     data["ios"].update(teamId=team, distributionCertificateSha256=fingerprint)
     config = ReleaseConfig(config_path, ROOT / "ios", data)
-    findings = validate_signing_material(config, values=values, platforms=("ios",))
+    try:
+        findings = validate_signing_material(config, values=values, platforms=("ios",))
+    except Exception:
+        raise SystemExit("apple-signing: input comparison did not settle") from None
     checks = {row.code: row.status.value for row in findings}
     wanted = {"credential-material.apple-p12": "PASS", "credential-material.apple-profile": "PASS"}
     print(json.dumps({"appleCredentialChecks": checks}, sort_keys=True))
