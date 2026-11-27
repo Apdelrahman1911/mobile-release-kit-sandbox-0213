@@ -1,0 +1,141 @@
+name: Sandbox provider and signing checks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  google-oidc:
+    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: mobile-candidate
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Admit the exact sandbox and Google identity
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          PROVIDER: ${{ vars.MOBILE_RELEASE_GOOGLE_WIF_PROVIDER }}
+          SERVICE_ACCOUNT: ${{ vars.MOBILE_RELEASE_GOOGLE_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$PROVIDER" = projects/123465763/locations/global/workloadIdentityPools/mrk-github-sandbox/providers/github-actions
+          test "$SERVICE_ACCOUNT" = mrk-play-sandbox@noble-vortex-430322-u9.iam.gserviceaccount.com
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Mint a short-lived Android Publisher token by impersonation
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        with:
+          workload_identity_provider: ${{ vars.MOBILE_RELEASE_GOOGLE_WIF_PROVIDER }}
+          service_account: ${{ vars.MOBILE_RELEASE_GOOGLE_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_lifetime: 300s
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Record authentication without exporting credentials
+        env:
+          TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          test -n "$TOKEN"
+          echo 'GitHub OIDC exchange and service-account impersonation passed for the Android Publisher scope.'
+
+  github-pat-read:
+    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: mobile-candidate
+    steps:
+      - name: Exercise the PAT on read-only private sandbox endpoints
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          SANDBOX_PAT: ${{ secrets.PAT_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test -n "$SANDBOX_PAT"
+          python3 -I -B - <<'PY'
+          import json
+          import os
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          base = "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"]
+          headers = {"Authorization": "Bearer " + os.environ["SANDBOX_PAT"],
+                     "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+          endpoints = {"metadata": "", "contents": "/contents/ios/release/mobile-release.json?ref=main",
+                       "actions": "/actions/runs?per_page=1", "pullRequests": "/pulls?state=open&per_page=1"}
+          results = {}
+          for name, path in endpoints.items():
+              try:
+                  with urlopen(Request(base + path, headers=headers), timeout=15) as response:
+                      results[name] = response.status
+                      if name == "metadata":
+                          record = json.load(response)
+                          if record["id"] != 1474053971 or record["private"] is not True:
+                              raise SystemExit("unexpected PAT repository identity")
+              except HTTPError as error:
+                  results[name] = error.code
+          print(json.dumps({"privateSandboxReadStatus": results}, sort_keys=True))
+          raise SystemExit(0 if all(status == 200 for status in results.values()) else 1)
+          PY
+
+  apple-signing-inputs:
+    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 10
+    environment: mobile-candidate
+    steps:
+      - name: Require GitHub-hosted Apple Silicon
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = arm64
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: 4e821384cd912562dd5e30b195e87c113bd2d09f
+          path: tooling
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        id: python
+        with:
+          python-version: "3.12"
+      - name: Authenticate and compare the Apple signing material without importing it
+        env:
+          VALIDATION_PYTHON: ${{ steps.python.outputs.python-path }}
+          MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_BASE64 }}
+          MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD }}
+          MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64 }}
+          MOBILE_RELEASE_APPLE_TEAM_ID: ${{ vars.MOBILE_RELEASE_APPLE_TEAM_ID }}
+          MOBILE_RELEASE_APPLE_DISTRIBUTION_CERTIFICATE_SHA256: ${{ vars.MOBILE_RELEASE_APPLE_DISTRIBUTION_CERTIFICATE_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ulimit -c 0
+          test "$(git -C tooling rev-parse HEAD)" = 4e821384cd912562dd5e30b195e87c113bd2d09f
+          export PATH="/opt/homebrew/opt/openssl@3/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+          export TMPDIR
+          TMPDIR="$(mktemp -d "$RUNNER_TEMP/apple-input-check.XXXXXXXX")"
+          mkdir "$RUNNER_TEMP/apple-input-evidence"
+          "$VALIDATION_PYTHON" -I -B ios/validate-signing.py "$RUNNER_TEMP/apple-input-evidence/APPLE-INPUTS.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: success()
+        with:
+          name: apple-signing-inputs-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/apple-input-evidence/APPLE-INPUTS.json
+          if-no-files-found: error
+          retention-days: 7

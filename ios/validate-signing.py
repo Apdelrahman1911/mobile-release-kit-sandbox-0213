@@ -1,0 +1,71 @@
+"""Check the disposable app's real distribution inputs using the pinned core."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tooling/src"))
+
+from mobile_release.config import ReleaseConfig
+from mobile_release.credentials import validate_signing_material
+from mobile_release.ios_profiles import decode_authenticated_profile
+
+BUNDLE_ID = "io.github.apdelrahman1911.mrksandbox0213"
+SIGNING_NAMES = (
+    "MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_BASE64",
+    "MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD",
+    "MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64",
+)
+
+
+def validate(evidence):
+    values = {name: os.environ.get(name, "") for name in SIGNING_NAMES}
+    if not all(values.values()):
+        raise SystemExit("Apple signing configuration is missing a required secret")
+    config_path = ROOT / "ios/release/mobile-release.json"
+    data = json.loads(config_path.read_text())
+    if data["ios"]["bundleId"] != BUNDLE_ID:
+        raise SystemExit("unexpected sandbox iOS bundle ID")
+    profile = decode_authenticated_profile(base64.b64decode(values[SIGNING_NAMES[2]], validate=True))
+    teams = profile.get("TeamIdentifier", [])
+    if type(teams) is not list or len(teams) != 1 or not re.fullmatch(r"[A-Z0-9]{10}", teams[0]):
+        raise SystemExit("authenticated profile does not identify one Apple team")
+    team = teams[0]
+    if profile.get("Entitlements", {}).get("application-identifier") != f"{team}.{BUNDLE_ID}":
+        raise SystemExit("authenticated profile is for a different iOS application")
+    certificates = profile.get("DeveloperCertificates", [])
+    if type(certificates) is not list or len(certificates) != 1 or type(certificates[0]) is not bytes:
+        raise SystemExit("authenticated App Store Connect profile must identify exactly one signing certificate")
+    fingerprint = hashlib.sha256(certificates[0]).hexdigest()
+    pinned_team = os.environ.get("MOBILE_RELEASE_APPLE_TEAM_ID")
+    pinned_fingerprint = os.environ.get("MOBILE_RELEASE_APPLE_DISTRIBUTION_CERTIFICATE_SHA256")
+    if (pinned_team and pinned_team != team or
+            pinned_fingerprint and pinned_fingerprint.replace(":", "").lower() != fingerprint):
+        raise SystemExit("approved signer pins differ from the authenticated provisioning profile")
+    # Provisioning-profile-authenticated pins apply to this credential check only.
+    # The fixture's saved identity and Store authority remain unchanged.
+    data["ios"].update(teamId=team, distributionCertificateSha256=fingerprint)
+    config = ReleaseConfig(config_path, ROOT / "ios", data)
+    findings = validate_signing_material(config, values=values, platforms=("ios",))
+    checks = {row.code: row.status.value for row in findings}
+    wanted = {"credential-material.apple-p12": "PASS", "credential-material.apple-profile": "PASS"}
+    print(json.dumps({"appleCredentialChecks": checks}, sort_keys=True))
+    if checks != wanted:
+        raise SystemExit("Apple signing material did not pass the required checks")
+    evidence.write_text(json.dumps({
+        "source": os.environ["GITHUB_SHA"], "run": os.environ["GITHUB_RUN_ID"],
+        "attempt": os.environ["GITHUB_RUN_ATTEMPT"], "bundleId": BUNDLE_ID,
+        "teamId": team, "certificateSha256": fingerprint, "checks": checks,
+        "profileType": "app-store-connect", "signedBuild": False,
+    }, sort_keys=True) + "\n")
+
+
+if __name__ == "__main__":
+    try:
+        validate(Path(sys.argv[1]))
+    except Exception:
+        raise SystemExit("Apple credential validation stopped before emitting a verified result") from None
