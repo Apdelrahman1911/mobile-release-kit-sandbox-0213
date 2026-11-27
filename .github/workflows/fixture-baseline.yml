@@ -1,0 +1,45 @@
+name: Private fixture baseline
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require GitHub-hosted fixture execution
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check and record the synthetic fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          jq -e '
+            .schemaVersion == 1 and .android.enabled == true and
+            .android.applicationId == "org.mrk.fixture" and
+            .android.identityStatus == "unverified" and .ios.enabled == false and
+            .services.androidFirebase == "disabled" and .services.iosFirebase == "disabled"
+          ' release/mobile-release.json > /dev/null
+          expected=$'VERSION_NAME=1.0.0\nBUILD_NUMBER=1'
+          test "$(cat public/version.properties)" = "$expected"
+          mkdir "$RUNNER_TEMP/fixture-evidence"
+          jq -n --arg repository "$GITHUB_REPOSITORY" --arg repositoryId "$GITHUB_REPOSITORY_ID" \
+            --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            '{repository:$repository, repositoryId:$repositoryId, commit:$sha, run:$run, attempt:$attempt,
+              fixture:"synthetic-android", passed:true}' > "$RUNNER_TEMP/fixture-evidence/SANDBOX.json"
+          sha256sum release/mobile-release.json public/version.properties > "$RUNNER_TEMP/fixture-evidence/SHA256SUMS"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: sandbox-fixture-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fixture-evidence
+          if-no-files-found: error
+          retention-days: 14
