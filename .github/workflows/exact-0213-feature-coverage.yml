@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [git-index, vault-profile, reopen-projects]
+        suite: [vault-profile, installation-audit, git-auth-boundaries]
     env:
       MRK_UI_SUITE: ${{ matrix.suite }}
       RELEASE_SOURCE: 7e2b0eaa4e320f72a82468c84d4c61e322dbe7fc
@@ -52,6 +52,17 @@ jobs:
           ref: 0c818c5d72e8c30c59bd1287c330a40392bf8e89
           path: ui-action-source
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: reviewed-verification
+          persist-credentials: false
+      - name: Select the reviewed test-only overlay
+        run: |
+          set -euo pipefail
+          [[ "$(git -C reviewed-verification rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          cp reviewed-verification/verification/deep-ui.py desktop/tools/macos_release_ui.py
+          shasum -a 256 desktop/tools/macos_release_ui.py
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
@@ -207,7 +218,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: macos-release-ui-${{ env.RELEASE_SOURCE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: macos-release-ui-${{ matrix.suite }}-${{ env.RELEASE_SOURCE }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.MRK_UI_WORK }}/evidence
           if-no-files-found: error
           retention-days: 30
@@ -215,7 +226,7 @@ jobs:
         if: ${{ !cancelled() && steps.evidence.outcome == 'failure' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: macos-release-ui-recovered-${{ env.RELEASE_SOURCE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: macos-release-ui-recovered-${{ matrix.suite }}-${{ env.RELEASE_SOURCE }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.MRK_UI_WORK }}/evidence
           if-no-files-found: error
           retention-days: 30
