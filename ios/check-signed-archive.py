@@ -16,6 +16,7 @@ from mobile_release.build_inputs import invocation_custody
 from mobile_release.config import ReleaseConfig
 from mobile_release.credentials import materialize_build_inputs, validate_signing_material
 from mobile_release.errors import ValidationError
+from mobile_release import ios as ios_module
 from mobile_release.ios import run_ios_build, validate_ipa
 from mobile_release.ios_artifacts import inspect_ios_artifact_set, snapshot_ios_artifacts
 from mobile_release.ios_profiles import decode_authenticated_profile
@@ -43,6 +44,28 @@ def record_findings(findings):
             for literal in ast.walk(ast.parse(source.read_bytes())):
                 if isinstance(literal, ast.Constant) and literal.value == row.message:
                     stage(f"finding-source-{module.replace('_', '-')}-{literal.lineno}")
+
+
+def validate_reimport(imported, release):
+    from unittest.mock import patch
+
+    original = ios_module.Finding
+    def finding(*args, **kwargs):
+        value = original(*args, **kwargs)
+        if value.status.value == "FAIL":
+            frame = sys.exc_info()[2]
+            while frame is not None:
+                path = Path(frame.tb_frame.f_code.co_filename)
+                if path.is_relative_to(ROOT / "tooling/src/mobile_release"):
+                    stage(f"finding-trace-{path.stem.strip('_').replace('_', '-')}-{frame.tb_lineno}")
+                frame = frame.tb_next
+        return value
+
+    # Observe the original caught error before the report intentionally removes
+    # the traceback. Its type, return value, decision and message are untouched.
+    with patch.object(ios_module, "Finding", side_effect=finding):
+        return validate_ipa(imported, expected_bundle_id=BUNDLE, expected_team_id=TEAM,
+                            expected_fingerprint=CERTIFICATE, release=release, require_tools=True)
 
 
 def run(evidence):
@@ -102,8 +125,7 @@ def run(evidence):
         with imported.open("rb") as contents:
             if hashlib.file_digest(contents, "sha256").hexdigest() != digest:
                 raise ValidationError("reimport bytes differ")
-        report = validate_ipa(imported, expected_bundle_id=BUNDLE, expected_team_id=TEAM,
-                              expected_fingerprint=CERTIFICATE, release=release, require_tools=True)
+        report = validate_reimport(imported, release)
     results = {row.code: row.status.value for row in report}
     record_findings(report)
     if not results or any(value != "PASS" for value in results.values()):
