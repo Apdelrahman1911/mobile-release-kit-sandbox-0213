@@ -2,6 +2,11 @@ name: Private iOS signing and archive verification
 
 on:
   workflow_dispatch:
+    inputs:
+      signed_only:
+        type: boolean
+        description: Run only the real signed fixture
+        default: false
 
 permissions:
   contents: read
@@ -12,7 +17,7 @@ env:
 
 jobs:
   regressions:
-    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main' && !inputs.signed_only
     runs-on: macos-26
     timeout-minutes: 10
     steps:
@@ -83,7 +88,7 @@ jobs:
           trap 'rm -f "$log"' EXIT
           result=0
           "$PYTHON" -I -B ios/check-signed-archive.py "$RUNNER_TEMP/ios-signed-evidence/IOS-SIGNED.json" > "$log" 2>&1 || result=$?
-          rg '^MRK_SIGNED_FIXTURE [a-z0-9-]+$' "$log" || true
+          /usr/bin/grep -E '^MRK_SIGNED_FIXTURE [a-z0-9-]+$' "$log" || true
           exit "$result"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: success()

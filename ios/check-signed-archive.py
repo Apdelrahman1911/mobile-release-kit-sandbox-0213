@@ -79,7 +79,8 @@ def run(evidence):
         snapshot.assert_unchanged()
     stage("reimport")
     ipa = artifacts["ios-ipa"]
-    digest = hashlib.file_digest(ipa.open("rb"), "sha256").hexdigest()
+    with ipa.open("rb") as contents:
+        digest = hashlib.file_digest(contents, "sha256").hexdigest()
     with tempfile.TemporaryDirectory(prefix="mrk-ios-reimport-") as scratch:
         imported = Path(scratch) / "reimported.ipa"
         shutil.copyfile(ipa, imported)
@@ -102,4 +103,13 @@ def run(evidence):
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]))
+    try:
+        run(Path(sys.argv[1]))
+    except Exception as error:
+        # Print only the exception class and a pinned source location for
+        # diagnostics. No private message, output, path or material is emitted.
+        frame = error.__traceback__
+        while frame.tb_next:
+            frame = frame.tb_next
+        stage(f"failed-{type(error).__name__.lower()}-{frame.tb_lineno}")
+        raise SystemExit(1) from None
