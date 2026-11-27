@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "version": {
+    "source": "public/version.xcconfig",
+    "nameKey": "VERSION_NAME",
+    "buildKey": "BUILD_NUMBER"
+  },
+  "source": {
+    "candidateBranch": "main",
+    "productionBranch": "production"
+  },
+  "android": {
+    "enabled": false
+  },
+  "ios": {
+    "enabled": true,
+    "project": "MRKFixture.xcodeproj",
+    "scheme": "MRKFixture",
+    "archiveConfiguration": "Release",
+    "bundleId": "io.github.apdelrahman1911.mrksandbox0213",
+    "identityStatus": "unverified"
+  },
+  "metadata": {
+    "root": "public/store",
+    "androidLocales": [
+      "en-US",
+      "fr-FR"
+    ],
+    "iosLocales": [
+      "en-US"
+    ]
+  },
+  "services": {
+    "androidFirebase": "disabled",
+    "iosFirebase": "disabled"
+  },
+  "projectChecks": {
+    "preflight": [],
+    "androidArtifact": [],
+    "iosArtifact": []
+  }
+}

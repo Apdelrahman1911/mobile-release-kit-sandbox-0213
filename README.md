@@ -32,7 +32,7 @@ reproducible. Neither identity is a production app or upload credential.
 
 # Mobile Release Kit 0.2.13 private sandbox
 
-This repository holds synthetic app and GitHub Actions fixtures. The Android package ID in the starter project, `org.mrk.fixture`, is for offline verification. It is unverified for Google Play. Configure an approved test package or Bundle ID before adding provider integration cases.
+This repository holds synthetic app and GitHub Actions fixtures. The Android package ID in the starter project, `org.mrk.fixture`, is for offline verification. It is unverified for Google Play. The [disposable iOS fixture](ios/README.md) uses the explicit Bundle ID `io.github.apdelrahman1911.mrksandbox0213` and has a separate unsigned archive check.
 
 The baseline workflow verifies the starter project, version and source identity and produces a small Actions artifact. It only needs a read-only job token.
 

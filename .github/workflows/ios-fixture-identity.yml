@@ -1,0 +1,81 @@
+name: Private iOS fixture identity
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    if: github.repository_id == '1474053971' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 12
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      EXPECTED_BUNDLE_ID: io.github.apdelrahman1911.mrksandbox0213
+    steps:
+      - name: Require the pinned hosted Apple toolchain
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = arm64
+          test "$(xcodebuild -version)" = $'Xcode 26.3\nBuild version 17C529'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the fixture identity and archive without credentials
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          jq -e --arg id "$EXPECTED_BUNDLE_ID" '
+            .ios.enabled and .ios.bundleId == $id and .ios.scheme == "MRKFixture" and
+            .ios.archiveConfiguration == "Release" and .ios.project == "MRKFixture.xcodeproj" and
+            .ios.identityStatus == "unverified" and (.ios | has("teamId") | not)
+          ' ios/release/mobile-release.json > /dev/null
+
+          build="$RUNNER_TEMP/ios-fixture"
+          mkdir -p "$build/evidence"
+          args=(
+            -project ios/MRKFixture.xcodeproj -scheme MRKFixture -configuration Release
+            -destination 'generic/platform=iOS'
+            -derivedDataPath "$build/DerivedData"
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+          )
+          xcrun xcodebuild "${args[@]}" -showBuildSettings -json > "$build/settings.json"
+          effective_id=$(jq -er '
+            map(select(.target == "MRKFixture"))
+            | select(length == 1) | .[0].buildSettings
+            | select((.DEVELOPMENT_TEAM // "") == "") | .PRODUCT_BUNDLE_IDENTIFIER
+          ' "$build/settings.json")
+          test "$effective_id" = "$EXPECTED_BUNDLE_ID"
+
+          archive="$build/Fixture.xcarchive"
+          if ! xcrun xcodebuild "${args[@]}" -archivePath "$archive" archive > "$build/archive.log" 2>&1; then
+            tail -n 80 "$build/archive.log"
+            exit 1
+          fi
+          app="$archive/Products/Applications/MRKFixture.app"
+          test -x "$app/MRKFixture"
+          test ! -e "$app/embedded.mobileprovision"
+          compiled_id=$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")
+          archive_id=$(plutil -extract ApplicationProperties.CFBundleIdentifier raw -o - "$archive/Info.plist")
+          test "$compiled_id" = "$EXPECTED_BUNDLE_ID"
+          test "$archive_id" = "$EXPECTED_BUNDLE_ID"
+
+          jq -n --arg repository "$GITHUB_REPOSITORY" --arg repositoryId "$GITHUB_REPOSITORY_ID" \
+            --arg commit "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg expected "$EXPECTED_BUNDLE_ID" --arg effective "$effective_id" \
+            --arg compiled "$compiled_id" --arg archive "$archive_id" \
+            '{repository:$repository, repositoryId:$repositoryId, commit:$commit, run:$run,
+              attempt:$attempt, xcode:"26.3 (17C529)", configuration:"Release", expectedBundleId:$expected,
+              effectiveBundleId:$effective, compiledBundleId:$compiled, archivedBundleId:$archive,
+              teamId:null, signed:false, passed:true}' > "$build/evidence/IDENTITY.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ios-fixture-identity-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ios-fixture/evidence/IDENTITY.json
+          if-no-files-found: error
+          retention-days: 14
