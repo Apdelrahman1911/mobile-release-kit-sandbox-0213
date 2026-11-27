@@ -39,13 +39,17 @@ def report_authoritative_profile(content):
             directory = Path(temporary)
             source, output = directory / "input.mobileprovision", directory / "untrusted.plist"
             source.write_bytes(content)
+            # Extract the subject of the inner probe. The outer issuer is still
+            # untrusted, and the original production rejection still stands.
             decoded = subprocess.run(
-                ["/usr/bin/security", "cms", "-D", "-i", str(source), "-o", str(output)],
+                ["/usr/bin/openssl", "cms", "-verify", "-binary", "-inform", "DER",
+                 "-noverify", "-in", str(source), "-out", str(output)],
                 env=profile_environment(directory), stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, check=False,
             )
             if decoded.returncode:
                 raise ValueError
+            stage = "bounded-outer-plist"
             outer = load_plist_dictionary(read_profile_bytes(output))
             content = outer.get("DER-Encoded-Profile")
             stage = "strong-inner-signature-and-apple-signer"
