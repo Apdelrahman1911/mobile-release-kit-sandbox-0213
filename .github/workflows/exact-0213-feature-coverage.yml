@@ -146,7 +146,7 @@ jobs:
           }, indent=2) + "\n")
           PYTHON
           if [[ "$MRK_UI_SUITE" == vault-upgrade ]]; then
-            python3 -I -B reviewed-verification/verification/prepare-predecessor.py
+            MRK_UI_WORK="$work" python3 -I -B reviewed-verification/verification/prepare-predecessor.py
           fi
           unset GH_TOKEN
           python3 -I -B desktop/tools/macos_release_ui.py install "$media" "$work" --suite "$MRK_UI_SUITE"
