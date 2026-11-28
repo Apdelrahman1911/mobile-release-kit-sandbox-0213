@@ -48,6 +48,7 @@ SUITE_SCENARIOS = {
     "projects": {"native-console-admission", "project-picker-and-saved-config", "project-switch-and-cli-isolation"},
     "cli-read": {"native-console-admission", "project-picker-and-saved-config", "installed-cli-read-data-and-refusals"},
     "git-stale-stage": {"native-console-admission", "project-picker-and-saved-config", "refuse-changed-reviewed-file-preserve-existing-index"},
+    "git-init": {"native-console-admission", "project-picker-and-saved-config", "never-adopt-existing-git-and-initialize-exact-empty-project"},
     "git-commit": {"native-console-admission", "project-picker-and-saved-config", "git-local-review-cancel-and-commit"},
     "git-index": {"native-console-admission", "project-picker-and-saved-config", "git-index-review-stage-unstage"},
     "vault-lifecycle": {"native-console-admission", "project-picker-and-saved-config", "vault-cancel-lock-reopen"},
@@ -63,6 +64,7 @@ SUITE_SCENARIOS = {
     "version-keyboard": {"native-console-admission", "project-picker-and-saved-config", "keyboard-cancel-version-confirmation"},
     "version-storage": {"native-console-admission", "project-picker-and-saved-config", "isolated-apfs-enospc-write-preserves-source"},
     "version-permissions": {"native-console-admission", "project-picker-and-saved-config", "denied-version-write-preserves-source"},
+    "webcontent-interruption": {"native-console-admission", "project-picker-and-saved-config", "interrupt-only-owned-webcontent-during-version-review"},
     "version-kill": {"native-console-admission", "project-picker-and-saved-config", "interrupted-version-review-no-replay"},
     "vault-profile": {"native-console-admission", "project-picker-and-saved-config", "vault-profile-save-bind-unlock"},
     "reopen-projects": {"native-console-admission", "project-picker-and-saved-config", "version-cancel-save-quit-reopen",
@@ -226,10 +228,11 @@ def install(media, work, suite):
         for name in ("title.txt", "short_description.txt", "full_description.txt"):
             encoded = fixture["files"]["project/release/store/android/en-US/" + name]
             (metadata_folder / name).write_bytes(base64.b64decode(encoded, validate=True))
-    call("/usr/bin/git", "-C", str(project), "init", "-b", "main")
-    call("/usr/bin/git", "-C", str(project), "add", "--all")
-    call("/usr/bin/git", "-C", str(project), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-         "commit", "-m", "Original synthetic project")
+    if suite != "git-init":
+        call("/usr/bin/git", "-C", str(project), "init", "-b", "main")
+        call("/usr/bin/git", "-C", str(project), "add", "--all")
+        call("/usr/bin/git", "-C", str(project), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+             "commit", "-m", "Original synthetic project")
     if suite in {"workspace", "projects", "reopen-projects"}:
         secondary = work / "MRK Verification Secondary"
         shutil.copytree(FIXTURE, secondary)
@@ -277,7 +280,7 @@ class UI:
             nodes = found["nodes"]
         else:
             found = self.command("tree.snapshot", limit=300)
-            if (region in {"Local Git action status", "Review local Git change", "Explicit private-input review",
+            if (region in {"Local Git action status", "Review local Git change", "Set up local Git", "Review local Git initialization", "Explicit private-input review",
                            "Encrypted backup and restore", "GitHub connection and observations", "Inspect first, then review what can safely be recovered", "Inspect selected artifact bytes", "Artifact byte inspection result",
                            "Confirm selected artifact inspection"} or region.startswith("Private input · ")) and found["truncated"]:
                 found = self.command("tree.snapshot", limit=800)
@@ -1092,7 +1095,20 @@ def observe(work, action, media, suite):
         ui.page("GitHub")
         ui.click("Connect", category="radiobutton", region="GitHub tasks")
         ui.edit("Your app’s GitHub repository", "Apdelrahman1911/mobile-release-kit-sandbox-0213")
-        ui.click("Advanced: use a personal access token", contains=True)
+        # Project selection retires the previous connection help revision.
+        # Use its explicit supported read-only reload before readiness or input.
+        reload_label = "Reload service and connection guidance"
+        if any(row["name"] == reload_label and row["enabled"] and row["visible"]
+               for row in ui.command("tree.snapshot", limit=800)["nodes"]):
+            ui.click(reload_label, category="button")
+        until(lambda: any(row["name"] == "Your app’s GitHub repository" and row["visible"] and row["enabled"]
+                          and row["text"] == "Apdelrahman1911/mobile-release-kit-sandbox-0213"
+                          for row in ui.command("tree.snapshot", limit=800)["nodes"]),
+              25, "original-repository-not-restored-after-guidance-reload")
+        candidates = [row for row in ui.command("tree.snapshot", limit=800)["nodes"] if row["visible"]
+                      and row["name"] == "Connect for read-only observations"]
+        if not candidates:
+            ui.click("Advanced: use a personal access token", contains=True)
         region = "GitHub connection and observations"
         command = "Connect for read-only observations"
         token_label = "Advanced session-only user token"
@@ -1525,6 +1541,65 @@ if action == "read", label == "Keep reviewing" {
         need(reply.returncode == 0 and reply.stdout in {b"focused\n", b"other\n"},
              "exact-fixture-focus-probe-" + str(reply.returncode))
         return reply.stdout == b"focused\n"
+
+    def git_initialize():
+        ui.page("GitHub")
+        ui.click("Connect", category="radiobutton", region="GitHub tasks")
+        scope = "Set up local Git"
+        preview = "Review local Git initialization"
+        review = "Review Git setup"
+        apply = "Create local repository"
+        fact = results["gitInitialize"] = {}
+        need(not os.path.lexists(project / ".git") and project.is_relative_to(work), "disposable-project-not-empty-of-git")
+        status = "Local Git action status"
+
+        def ready_for_review():
+            ui.click("Check local Git actions", category="button", region=status)
+            ui.node(review, category="button", enabled=True, region=scope)
+
+        def begin_review():
+            ui.click(review, category="button", region=scope)
+            ui.node("Create an empty local repository", category="heading", region=preview)
+            _, button = ui.node(apply, category="button", region=preview)
+            need(not button["enabled"], "unreviewed-initialization-admitted")
+
+        ready_for_review()
+        begin_review()
+        ui.click("Close review, keep draft", category="button", region=status)
+        need(not os.path.lexists(project / ".git"), "cancel-created-git-owner")
+        fact["cancelPreservedNoGitMetadata"] = True
+        save()
+        ready_for_review()
+        begin_review()
+        ui.click("I reviewed this folder. Create only its empty local Git repository.",
+                 category="checkbox", region=preview)
+        ui.click(apply, category="button", region=preview)
+        next_read = time.monotonic() + 5
+        def settle_original():
+            nonlocal next_read
+            tree=ui.command("tree.snapshot",limit=800)
+            labels={label for row in tree["nodes"] if row["visible"] for label in (row["name"],row["text"])}
+            if "Local repository created" in labels:
+                return True
+            need(not {"Git action did not complete","Git action needs attention","Git recovery is needed"} & labels,
+                 "local-original-initialization-refused")
+            if time.monotonic() >= next_read and any(row["name"]=="Check action" and row["enabled"] for row in tree["nodes"] if row["visible"]):
+                ui.click("Check action", category="button", region=status)
+                next_read = time.monotonic()+5
+            return False
+        until(settle_original,55,"original-initialization-never-settled")
+        def git(*args, check=True):
+            return call("/usr/bin/git","-C",str(project),*args,check=check)
+        folder = project / ".git"
+        need(folder.is_dir() and not folder.is_symlink() and folder.stat().st_uid==os.getuid()
+             and git("symbolic-ref","HEAD").stdout.startswith(b"refs/heads/")
+             and git("rev-parse","--verify","HEAD",check=False).returncode!=0
+             and git("remote").stdout==b"" and git("ls-files").stdout==b"",
+             "git-init-unexpected-remote-commit-or-index")
+        expected={path.relative_to(project):file_hash(path) for path in project.rglob("*")
+                  if path.is_file() and ".git" not in path.relative_to(project).parts}
+        need(expected==original,"local-git-initialization-changed-project-bytes")
+        fact["emptyOwnedRepositoryCreatedWithoutSourceChanges"] = True
 
     def git_observation():
         readme = project / "README.md"
@@ -2086,6 +2161,62 @@ if action == "read", label == "Keep reviewing" {
             fact["fixturePermissionsRestored"] = True
             return
 
+        if suite == "webcontent-interruption":
+            payload_pid = ui.payload_pid()
+            identity = re.compile(r"^/System/Library/Frameworks/WebKit\.framework/Versions/[A-Za-z]+/XPCServices/"
+                                  r"com\.apple\.WebKit\.WebContent(\.EnhancedSecurity)?\.xpc/Contents/MacOS/"
+                                  r"com\.apple\.WebKit\.WebContent(\.EnhancedSecurity)?$")
+            def original_worker():
+                observed = call("/bin/ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "uid=", "-o", "comm=").stdout.decode()
+                owned = []
+                selected = 0
+                for row in observed.splitlines():
+                    columns = row.strip().split(None, 3)
+                    if len(columns) != 4:
+                        continue
+                    pid, parent, uid, path = columns
+                    if int(uid) != os.getuid() or not identity.fullmatch(path):
+                        continue
+                    selected += 1
+                    responsible = int(parent) == payload_pid
+                    if not responsible:
+                        lookup = call("/usr/bin/sudo", "-n", "/bin/launchctl", "procinfo", pid, timeout=5, check=False)
+                        if lookup.returncode == 0:
+                            pointers = re.findall(r"(?im)^\s*responsible\s+(?:process\s+)?pid\s*[:=]\s*([0-9]+)\b",
+                                                  lookup.stdout.decode(errors="replace"))
+                            responsible = pointers == [str(payload_pid)]
+                    if responsible:
+                        owned.append(int(pid))
+                return selected, owned
+            need(os.environ.get("GITHUB_ACTIONS") == "true" and os.getuid() != 0, "no-signal-on-user-host")
+            selected, owned = original_worker()
+            fact["webkitCandidates"] = selected
+            fact["responsiblePidMatches"] = len(owned)
+            save()
+            if len(owned) != 1:
+                raise Blocked("Runner metadata did not bind exactly one Apple WebContent process to the installed app PID")
+            worker, = owned
+            need(worker > 1 and worker != payload_pid and original_worker()[1] == [worker],
+                 "webkit-process-binding-changed-before-interruption")
+            call("/bin/kill", "-KILL", str(worker))
+            until(lambda: call("/bin/ps", "-p", str(worker), "-o", "pid=", check=False).returncode == 1,
+                  12, "bound-webcontent-did-not-exit")
+            need(ui.payload_pid() == payload_pid, "signed-payload-exited-while-only-webcontent-was-interrupted")
+            fact["onlyRecognizedWebContentExited"] = True
+            originals_preserved()
+            # A fresh document may intentionally refuse to reattach the old
+            # native session. A blank view is never reported as recovery.
+            def observed_recovery():
+                nodes = ui.command("tree.snapshot", limit=800)["nodes"]
+                headings = {node["name"] for node in nodes if node["visible"] and node["role"] == "heading"}
+                if "Save the new version?" in headings:
+                    raise AssertionError("old-unsubmitted-review-survived-webcontent-loss")
+                return any(node["name"] == "Overview" and node["role"] == "button" and node["enabled"] for node in nodes)
+            until(observed_recovery, 25, "document-not-responsive-after-owned-webcontent-exit")
+            fact["newDocumentResponsiveWithoutOriginalReview"] = True
+            originals_preserved()
+            return
+
         prior_pid = ui.payload_pid()
         original_process = call("/bin/ps", "-p", str(prior_pid), "-o", "uid=", "-o", "command=").stdout
         uid, executable = original_process.decode().strip().split(None, 1)
@@ -2159,6 +2290,7 @@ if action == "read", label == "Keep reviewing" {
             "cli-read": ("installed-cli-read-data-and-refusals", cli_read_journey),
             "git-index": ("git-index-review-stage-unstage", git_observation),
             "git-commit": ("git-local-review-cancel-and-commit", git_observation),
+            "git-init": ("never-adopt-existing-git-and-initialize-exact-empty-project", git_initialize),
             "git-stale-stage": ("refuse-changed-reviewed-file-preserve-existing-index", git_observation),
             "vault-restart-stable": ("vault-restart-reassess", vault_journey),
             "vault-lifecycle": ("vault-cancel-lock-reopen", vault_journey),
@@ -2170,6 +2302,7 @@ if action == "read", label == "Keep reviewing" {
             "version-permissions": ("denied-version-write-preserves-source", version_fault_journey),
             "version-storage": ("isolated-apfs-enospc-write-preserves-source", version_fault_journey),
             "version-kill": ("interrupted-version-review-no-replay", version_fault_journey),
+            "webcontent-interruption": ("interrupt-only-owned-webcontent-during-version-review", version_fault_journey),
             "artifact-scope": ("aab-readback-and-malformed-refusal", aab_readback),
             "installation-audit": ("installation-read-only-correspondence", installation_audit),
             "recovery-idle": ("empty-original-build-input-inspect-with-no-recovery", recovery_idle),

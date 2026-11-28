@@ -19,8 +19,9 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
-        suite: [git-stale-stage, recovery-idle]
+        suite: [git-init, webcontent-interruption, git-auth-invalid]
     env:
       MRK_UI_SUITE: ${{ matrix.suite }}
       RELEASE_SOURCE: 7e2b0eaa4e320f72a82468c84d4c61e322dbe7fc
