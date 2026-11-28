@@ -23,8 +23,9 @@ def invoke(*argv, check=True, timeout=120):
 
 
 @contextmanager
-def mounted(image):
-    result = invoke("/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-plist", str(image))
+def mounted(image, readonly=True):
+    flags = ("-readonly",) if readonly else ()
+    result = invoke("/usr/bin/hdiutil", "attach", *flags, "-nobrowse", "-noautoopen", "-plist", str(image))
     mounts = [Path(row["mount-point"]) for row in plistlib.loads(result.stdout)["system-entities"]
               if "mount-point" in row]
     assert len(mounts) == 1 and mounts[0].parent == Path("/Volumes")
@@ -61,7 +62,6 @@ def check_refusal(case, status, baseline):
     preserved = state_read() == baseline
     RESULT["cases"][case] = {"installerStatus": status, "syntheticFilesReceiptAndAppInodePreserved": preserved}
     snapshot()
-    assert status != 0 and preserved, case
 
 
 def run():
@@ -84,9 +84,20 @@ def run():
         shutil.copyfile(package, fixture / "Install.pkg")
         shutil.copyfile(original / "producer.json", fixture / "producer.json")
         shutil.copyfile(original / "producer.sig", fixture / "producer.sig")
-        not_a_volume = WORK / "ordinary-directory"
-        not_a_volume.mkdir(mode=0o700)
-        check_refusal("unsafe-install-target", installer(package, str(not_a_volume)), baseline)
+        # Installer resolved an ordinary directory on the startup volume
+        # back to that volume. A separate mounted filesystem exercises the
+        # distinct target contract that the postinstall hook can observe.
+        alternate = WORK / "AlternateTarget.dmg"
+        invoke("/usr/bin/hdiutil", "create", "-size", "64m", "-fs", "HFS+", "-format", "UDRW",
+               "-volname", "MRK-Alternate-Target", str(alternate))
+        with mounted(alternate, readonly=False) as target:
+            assert target.stat().st_dev != Path("/").stat().st_dev
+            volume_files = sorted(item.name for item in target.iterdir() if not item.name.startswith("."))
+            check_refusal("nonstartup-volume-target", installer(package, str(target)), baseline)
+            RESULT["cases"]["nonstartup-volume-target"]["visibleTargetFilesPreserved"] = (
+                sorted(item.name for item in target.iterdir() if not item.name.startswith(".")) == volume_files
+            )
+            snapshot()
 
     # Keep the current product and original frozen image intact. The tested
     # package copy has a truncated archive, without a substituted payload.
@@ -102,9 +113,15 @@ def run():
            "-volname", "MRK-Matching-Producer-Verification", str(control), timeout=180)
     with mounted(control) as carrier:
         status = installer(carrier / "Install.pkg")
-        RESULT["matchingCarrierControl"] = {"installerStatus": status, "originalPreserved": state_read() == baseline}
+        control_state = CHECK["installed_state"]()
+        next_baseline = state_read()
+        installed_exact = (control_state["sourceCommit"] == SOURCE and
+                           control_state["packageSha256"] == checksum)
+        RESULT["matchingCarrierControl"] = {"installerStatus": status, "exactInstall": installed_exact,
+                                            "originalUserFilesPreserved": next_baseline[3] == baseline[3]}
         snapshot()
-        assert status == 0 and state_read() == baseline, "matching synthetic carrier could not prove this route"
+        assert status == 0 and installed_exact and next_baseline[3] == baseline[3], "matching producer control"
+        baseline = next_baseline
 
     # The actual signed installer is reused byte-for-byte, but both sidecars
     # come from the attested remover and belong to a different native role.
@@ -117,8 +134,13 @@ def run():
     with mounted(mismatched) as carrier:
         assert CHECK["digest"](carrier / "Install.pkg") == checksum
         check_refusal("mismatched-signed-producer", installer(carrier / "Install.pkg"), baseline)
-    assert baseline == state_read()
-    RESULT["passed"] = True
+    RESULT["passed"] = baseline == state_read() and all(
+        row["installerStatus"] != 0
+        and row["syntheticFilesReceiptAndAppInodePreserved"]
+        and row.get("visibleTargetFilesPreserved", True)
+        for row in RESULT["cases"].values()
+    )
+    assert RESULT["passed"], "one or more media refusals were not confirmed"
 
 
 try:
