@@ -46,12 +46,14 @@ SUITE_SCENARIOS = {
     "metadata": {"native-console-admission", "project-picker-and-saved-config", "metadata-negative-cancel-save-readback"},
     "projects": {"native-console-admission", "project-picker-and-saved-config", "project-switch-and-cli-isolation"},
     "cli-read": {"native-console-admission", "project-picker-and-saved-config", "installed-cli-read-data-and-refusals"},
+    "git-commit": {"native-console-admission", "project-picker-and-saved-config", "git-local-review-cancel-and-commit"},
     "git-index": {"native-console-admission", "project-picker-and-saved-config", "git-index-review-stage-unstage"},
     "vault-lifecycle": {"native-console-admission", "project-picker-and-saved-config", "vault-cancel-lock-reopen"},
     "installation-audit": {"native-console-admission", "project-picker-and-saved-config", "installation-read-only-correspondence"},
     "git-auth-boundaries": {"native-console-admission", "project-picker-and-saved-config", "github-malformed-repository-refusal"},
     "artifact-scope": {"native-console-admission", "project-picker-and-saved-config", "aab-readback-and-malformed-refusal"},
     "vault-backup": {"native-console-admission", "project-picker-and-saved-config", "vault-backup-restore-unassigned"},
+    "vault-restart-stable": {"native-console-admission", "project-picker-and-saved-config", "vault-restart-reassess"},
     "vault-restart": {"native-console-admission", "project-picker-and-saved-config", "vault-restart-reassess"},
     "vault-upgrade": {"native-console-admission", "project-picker-and-saved-config", "vault-predecessor-upgrade-reopen"},
     "version-keyboard": {"native-console-admission", "project-picker-and-saved-config", "keyboard-cancel-version-confirmation"},
@@ -191,8 +193,8 @@ def install(media, work, suite):
         proof = json.loads((work / "evidence/PREDECESSOR.json").read_bytes())
         need(proof["packageVersion"] == "0.2.12" and proof["sourceCommit"] ==
              "3aa536dfbb23f846377112a2e217f84dd44d83f5", "predecessor-fixture")
-    project = work / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart"} else "MRK Verification Android")
-    if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart"}:
+    project = work / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"} else "MRK Verification Android")
+    if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"}:
         fixture = json.loads(Path("desktop/native/macos-normal-ui/MRKNormalAppUITests/Fixtures/normal-persistence-v1.json").read_bytes())
         for relative, encoded in fixture["files"].items():
             if relative.startswith("project/") or relative == "sources/synthetic.mobileprovision":
@@ -528,7 +530,7 @@ def observe(work, action, media, suite):
     connection, client = open_session(work, action)
     capabilities = json.loads(client.fetch("/v2/capabilities"))
     ui = UI(client, evidence, capabilities["screen"])
-    project = work / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart"} else "MRK Verification Android")
+    project = work / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"} else "MRK Verification Android")
     original = {path.relative_to(project): file_hash(path) for path in project.rglob("*")
                 if path.is_file() and ".git" not in path.relative_to(project).parts}
 
@@ -582,7 +584,7 @@ def observe(work, action, media, suite):
         ui.pick(project)
         ui.click("Project details & saved observations", contains=True)
         ui.node(str(project), category="statictext")
-        if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart"}:
+        if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"}:
             # The real iOS identity is also shown in Apple setup. This is a
             # readback under the exact selected path, so identical labels are
             # allowed. No action targets either result.
@@ -594,7 +596,7 @@ def observe(work, action, media, suite):
         if check_version:
             ui.click("Edit version & build number")
             ui.click("Open saved version editor", category="button")
-            version = "Values: 1.2.3 · Build 7." if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart"} else "Values: 1.0.0 · Build 1."
+            version = "Values: 1.2.3 · Build 7." if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"} else "Values: 1.0.0 · Build 1."
             ui.node(version, category="statictext", contains=True)
         need(all(file_hash(project / name) == digest for name, digest in original.items()), "project-originals")
 
@@ -824,7 +826,7 @@ def observe(work, action, media, suite):
         await_status("Encrypted vault · unlocked")
         initial = read_vault_state()
         facts["createdOwnedEmptyVault"] = True
-        with_profile = suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart"}
+        with_profile = suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"}
         def backup_round_trip(known):
             backup, code = work / "backup-destination", work / "code-destination"
             backup.mkdir(mode=0o700)
@@ -885,7 +887,7 @@ def observe(work, action, media, suite):
         await_status("Storage closed")
         need(read_vault_state(with_profile=with_profile) == initial, "lock-changed-vault-identity")
         facts["lockPreservedExactVault"] = True
-        if suite in {"vault-upgrade", "vault-restart"}:
+        if suite in {"vault-upgrade", "vault-restart", "vault-restart-stable"}:
             prior_pid = ui.payload_pid()
             ui.keys("command", "q")
             ui.node("Quit and discard unsaved drafts?", contains=True)
@@ -936,17 +938,28 @@ def observe(work, action, media, suite):
             ui.node("1", category="statictext", region="Private-input record revision")
             need(file_hash(profile_file) == source_hash, "original-profile-source-changed")
         facts["sameVaultReopenedAndUnlocked"] = True
-        if suite in {"vault-upgrade", "vault-restart"}:
+        if suite in {"vault-upgrade", "vault-restart", "vault-restart-stable"}:
             # Unlock must authenticate the existing encrypted record with
             # the preserved Keychain key. Inspect it without reassigning it.
             choose_option("Platform", "iOS", 1)
             choose_option("Release stage", "Candidate / internal testing", 0)
             choose_option("Input purpose", "Build / signing only", 1)
-            ui.click("Submit current context", category="button")
+            if suite != "vault-restart-stable":
+                ui.click("Submit current context", category="button")
             await_status("Context submitted · not yet policy-validated")
+            if suite == "vault-restart-stable":
+                facts["oneOrdinaryContextAfterScopeChange"] = True
+                ui.click("Check storage status", category="button")
+                await_status("Context submitted · not yet policy-validated")
+                await_status("known", region="Private-input operation settlement")
+                await_status("idle", region="Private-input operation phase")
+                await_status("unlock", region="Private-input operation action")
+                ui.snapshot("reopened-vault-before-assessment")
             ui.click("Assess and assign…", category="button", region=stored_profile)
             await_status("CMS envelope only: this does not establish an Apple issuer, profile validity, team, bundle ID or signing permission.")
             ui.node("Assign this record to the submitted context?", category="heading", region="Explicit private-input review")
+            facts["sameRecordReassessedFromDisk"] = True
+            save()
             ui.click("Discard review", category="button", region="Explicit private-input review")
             await_status("Not assigned to the current draft")
             need(read_vault_state(with_profile=True) == initial, "assessment-changed-original-encrypted-record")
@@ -1508,6 +1521,57 @@ def observe(work, action, media, suite):
                 native_control(region, "AXButton", name, press=True)
 
             press_after_settlement(status_region, "Check local Git actions")
+            if suite == "git-commit":
+                observation = results["gitCommit"] = {}
+                changes = "Local Git changes"
+                start = "Review complete commit"
+                title = "Review the complete staged commit"
+                apply = "Create this local commit"
+                message = "Verify one reviewed local commit"
+                author = "MRK Synthetic Author"
+                email = "fixture@example.invalid"
+                ui.click("Create a local commit", contains=True)
+                _, review_button = ui.node(start, category="button")
+                need(not review_button["enabled"], "empty-commit-admitted")
+                verify_change(True)
+                observation["incompleteDraftKeptOriginalStagedIndex"] = True
+                ui.click("Commit message", category="textarea")
+                ui.command("text.insert", text=message)
+                ui.edit("Author name", author)
+                ui.edit("Author email", "not-an-email")
+                _, review_button = ui.node(start, category="button")
+                need(not review_button["enabled"], "malformed-email-admitted")
+                verify_change(True)
+                observation["malformedEmailKeptOriginalStagedIndex"] = True
+                ui.edit("Author email", email)
+                press_after_settlement(changes, start)
+                await_heading(title)
+                tree = ui.command("tree.snapshot", limit=800)
+                values = {label for node in tree["nodes"] if node["visible"] for label in (node["name"], node["text"])}
+                need(all(value in values for value in (message, author, email, "README.md")),
+                     "commit-author-message-or-roster-not-readback")
+                control = native_control(review, "AXButton", apply)
+                need(control["matches"] == 1 and control["enabled"] is False, "commit-enabled-without-review-checkbox")
+                native_control(status_region, "AXButton", "Close review, keep draft", press=True)
+                verify_change(True)
+                observation["cancelPreservedStagedBytesAndHead"] = True
+                save()
+                press_after_settlement(changes, start)
+                await_heading(title)
+                need(native_control(review, "AXStaticText", "README.md")["matches"] == 1, "commit-review-path")
+                need(native_control(review, "AXCheckBox", reviewed).get("checked") is False, "commit-consent-starts-clear")
+                native_control(review, "AXCheckBox", reviewed, press=True)
+                native_control(review, "AXButton", apply, press=True)
+                await_heading("Local commit created")
+                need(git("rev-parse", "HEAD^") == head and git("rev-list", "--count", "HEAD") == b"2\n"
+                     and git("show", "-s", "--format=%an%n%ae%n%s", "HEAD").decode().splitlines() == [author, email, message]
+                     and git("diff", "--name-only", "HEAD^", "HEAD") == b"README.md\n"
+                     and git("show", "HEAD:README.md") == initial + marker
+                     and git("diff", "--cached", "--name-only") == b""
+                     and readme.read_bytes() == initial + marker, "commit-parent-scope-or-contents")
+                observation["exactCommitMetadataTreeParentAndWorktree"] = True
+                return
+
             press_after_settlement("Local Git changes", "Review files to stage")
             await_heading("Review files to stage")
             need(native_control(review, "AXStaticText", "README.md")["matches"] == 1, "git-stage-review-path")
@@ -1571,9 +1635,12 @@ def observe(work, action, media, suite):
             verify_change(False)
             fact["unstagePreservedHeadAndWorktree"] = True
 
+        if suite == "git-commit":
+            git("add", "--", "README.md")
         before = git("status", "--porcelain=v1")
         head = git("rev-parse", "HEAD")
-        need(before == b" M README.md\n", "exact-synthetic-worktree-change")
+        expected_state = b"M  README.md\n" if suite == "git-commit" else b" M README.md\n"
+        need(before == expected_state, "exact-synthetic-worktree-change")
         try:
             ui.page("GitHub")
             ui.click("Connect", category="radiobutton", region="GitHub tasks")
@@ -1608,7 +1675,7 @@ def observe(work, action, media, suite):
                  window["y"] + 35 < y < min(window["y"] + window["height"] - 8, ui.screen["height"] - 65),
                  "readme-checkbox-outside-app-viewport")
             ui.command("element.click", snapshot_id=tree["snapshot_id"], id=select[0]["id"])
-            if suite == "git-index":
+            if suite in {"git-index", "git-commit"}:
                 # The workspace journey already verifies the working-file diff.
                 # Leave that extra AX subtree closed for the separate index test.
                 git_index_journey(head)
@@ -1658,15 +1725,25 @@ def observe(work, action, media, suite):
         need(not submit["enabled"], "apply-active-without-approval")
         fact["explicitReviewInitiallyRequired"] = True
         if suite == "version-keyboard":
+            def returned_to_review():
+                tree = ui.command("tree.snapshot", limit=800)
+                nodes = [node for node in tree["nodes"] if node["visible"]]
+                if any(node["name"] == "Save the new version?" and node["role"] == "heading" for node in nodes):
+                    return False
+                # Native snapshot size is bounded. Require affirmative readback
+                # of the main review, rather than inferring absence from a
+                # truncated accessibility tree.
+                return any(node["name"] == "Save version values…" and node["enabled"] and node["role"] == "button"
+                           for node in nodes)
             ui.keys("escape")
-            ui.command("element.wait", selector={"text": "Save the new version?", "role": "heading"},
-                       state="absent", timeout_ms=10000)
+            until(returned_to_review, 10, "escape-did-not-return-to-original-review")
             originals_preserved()
+            fact["escapeReturnedToReview"] = True
+            save()
             ui.click("Save version values…", category="button")
             ui.node("Save the new version?", category="heading", contains=True)
             ui.keys("return")
-            ui.command("element.wait", selector={"text": "Save the new version?", "role": "heading"},
-                       state="absent", timeout_ms=10000)
+            until(returned_to_review, 10, "default-key-did-not-return-to-original-review")
             originals_preserved()
             fact["escapeAndAutofocusedDefaultCancelled"] = True
             return
@@ -1773,6 +1850,8 @@ def observe(work, action, media, suite):
             "projects": ("project-switch-and-cli-isolation", project_switch_and_isolation),
             "cli-read": ("installed-cli-read-data-and-refusals", cli_read_journey),
             "git-index": ("git-index-review-stage-unstage", git_observation),
+            "git-commit": ("git-local-review-cancel-and-commit", git_observation),
+            "vault-restart-stable": ("vault-restart-reassess", vault_journey),
             "vault-lifecycle": ("vault-cancel-lock-reopen", vault_journey),
             "vault-profile": ("vault-profile-save-bind-unlock", vault_journey),
             "vault-backup": ("vault-backup-restore-unassigned", vault_journey),
@@ -1788,7 +1867,7 @@ def observe(work, action, media, suite):
         if suite in independent_journeys:
             name, journey = independent_journeys[suite]
             if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
-                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "artifact-scope", "installation-audit", "git-auth-boundaries"})):
+                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable", "artifact-scope", "installation-audit", "git-auth-boundaries"})):
                     scenario(name, journey)
                 else:
                     scenarios[name] = dict(status="Blocked", reason="Fixture project selection failed")
