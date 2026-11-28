@@ -1,0 +1,41 @@
+name: Qualification source contracts on Linux
+
+on:
+  push:
+    branches: [verify/exact-0213-feature-coverage]
+    paths: ['.github/workflows/public-linux-source-contracts.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  mobile-contracts:
+    if: >-
+      github.repository == 'Apdelrahman1911/mobile-release-kit-sandbox-0213' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/verify/exact-0213-feature-coverage'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: faf65a083eda44c5477073cd074c807cca51f41f
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.14.7'
+      - name: Verify exact source and test-only qualification changes
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = faf65a083eda44c5477073cd074c807cca51f41f
+          test "$(git rev-parse 'HEAD^{tree}')" = b9450f9a87d0cace27e5c0dc53b13cd3f35cc9ec
+      - name: Run local Git, Android material and iOS recovery contracts
+        run: |
+          set -euo pipefail
+          umask 022
+          export PYTHONPATH="$PWD/src:$PWD/tests:$PWD/tests/unit:$PWD/tests/desktop"
+          python -m unittest \
+            test_android_provider_preparation test_android_build_service test_android_build_operation \
+            test_ios_signed test_macos_ios_pending_account \
+            test_git_switch_owned.OwnedSwitchTests.test_real_restrictive_file_mode_refuses_without_broadening_access
