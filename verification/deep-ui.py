@@ -51,6 +51,7 @@ SUITE_SCENARIOS = {
     "git-stale-stage": {"native-console-admission", "project-picker-and-saved-config", "refuse-changed-reviewed-file-preserve-existing-index"},
     "git-branches": {"native-console-admission", "project-picker-and-saved-config", "read-create-rename-switch-exact-local-branches"},
     "release-initialization": {"native-console-admission", "project-picker-and-saved-config", "initialize-exact-release-files-cancel-repeat-and-refuse-conflict"},
+    "cli-version": {"native-console-admission", "project-picker-and-saved-config", "cli-version-review-separate-consent-and-one-exact-save"},
     "git-init": {"native-console-admission", "project-picker-and-saved-config", "never-adopt-existing-git-and-initialize-exact-empty-project"},
     "git-commit": {"native-console-admission", "project-picker-and-saved-config", "git-local-review-cancel-and-commit"},
     "git-index": {"native-console-admission", "project-picker-and-saved-config", "git-index-review-stage-unstage"},
@@ -1246,6 +1247,114 @@ def observe(work, action, media, suite):
         ui.click("Turn off access", category="button")
         ui.node("Off at last check", category="statictext", contains=True)
         need(call(str(CLI), "status", "--json", check=False).returncode == 4, "cli-native-revocation")
+
+    def cli_version_journey():
+        facts = results["cliVersion"] = {}
+        version_path = project / VERSION_FILE
+        old = version_path.read_bytes()
+        new = b"VERSION_NAME=1.4.9\nBUILD_NUMBER=29\n"
+        need(old == b"VERSION_NAME=1.0.0\nBUILD_NUMBER=1\n" and project.is_relative_to(work),
+             "exact-disposable-version-fixture")
+
+        def command(*args, expected=None):
+            process=call(str(CLI),*args,"--json",timeout=12,check=False)
+            proof=json.loads(process.stdout)
+            need(proof["version"]==1, "original-cli-protocol")
+            if expected is not None:
+                need(process.returncode==0 and proof.get("response",{}).get("kind")==expected,
+                     "original-cli-command-" + args[0] + "-" + str(process.returncode))
+            return process.returncode,proof
+
+        def ident(value):
+            need(type(value)==str and re.fullmatch(r"[0-9a-f]{32}",value) and value!="0"*32,
+                 "original-issued-cli-identity")
+            return value
+
+        def denied(*args):
+            rc, proof=command(*args)
+            error=proof.get("error",proof.get("response",{}).get("value"))
+            need(rc in {2,4,5} and error in {"invalid_request","access_denied","conflict"},
+                 "cli-command-unexpectedly-authorized-" + args[0])
+            return error
+
+        ui.page("Project settings")
+        ui.click("Advanced · CLI / AI access",category="disclosuretriangle",contains=True)
+        ui.click("Check access",category="button")
+        ui.click("Allow selected project for 1 hour",category="button")
+        ui.node("1 project was allowed at last check",category="statictext",contains=True)
+        _, service=command("status",expected="info")
+        instance=ident(service["serviceInstance"])
+        _, projects=command("projects",expected="projects")
+        project_row,=projects["response"]["value"]
+        project_id=ident(project_row["projectId"])
+        need(project_row["registeredInCurrentHost"] is True,"original-cli-project-is-not-registered")
+        absent="e"*32 if instance!="e"*32 else "f"*32
+        facts["malformedBuildRejected"] = denied("version-edit-prepare",project_id,instance,"--manual","1.4.9","-1")
+        facts["foreignServiceRefused"] = denied("version-edit-prepare",project_id,absent,"--manual","1.4.9","29")
+        facts["readGrantAloneCannotSave"] = denied("version-edit-submit",project_id,instance,absent,absent,absent,"--reviewed")
+        need(version_path.read_bytes()==old,"unreviewed-cli-changed-version")
+        save()
+
+        ui.page("Overview")
+        ui.click("Edit version & build number",contains=True)
+        _, reply=command("version-edit-prepare",project_id,instance,"--manual","1.4.9","29",
+                         expected="version-edit-preparation")
+        request=ident(reply["response"]["value"]["origin"]["requestId"])
+        def read_prepare():
+            _, proof=command("version-edit-status",project_id,instance,request,expected="version-edit-preparation")
+            row=proof["response"]["value"]
+            need(row["origin"]["requestId"]==request and row["origin"]["projectId"]==project_id
+                 and row["origin"]["serviceInstance"]==instance and row["doNotReplay"],
+                 "superseded-preparation-result")
+            return row if row["review"] is not None else None
+        reviewed=until(read_prepare,50,"cli-native-original-preparation")
+        preview=reviewed["review"]
+        need(preview["name"]=="1.4.9" and preview["build"]=="29" and preview["source"]==VERSION_FILE.as_posix()
+             and preview["beforeSha256"]==hashlib.sha256(old).hexdigest() and preview["afterSha256"]==hashlib.sha256(new).hexdigest()
+             and version_path.read_bytes()==old, "cli-review-preview-not-bound-to-the-exact-bytes")
+        facts["nativeOpenAndPrepareReadbackUnchangedBeforeConsent"] = True
+        save()
+        ui.node("Edit only the two selected value spans",category="heading",contains=True)
+        ui.click("Advanced: allow installed CLI to save this review",category="disclosuretriangle")
+        ui.click("I reviewed the complete original/after file",category="checkbox",contains=True)
+        ui.click("Allow this version Save once",category="button")
+        command_rx=re.compile(r"mrk version-edit-submit ([0-9a-f]{32}) ([0-9a-f]{32}) ([0-9a-f]{32}) ([0-9a-f]{32}) ([0-9a-f]{32}) --reviewed --json")
+        def allowed():
+            rows=ui.command("tree.snapshot",limit=800)["nodes"]
+            commands={match.groups() for row in rows if row["visible"]
+                      for value in (row["text"],row["name"])
+                      for match in (command_rx.search(value),) if match is not None}
+            need(len(commands)<=1,"ambiguous-reviewed-cli-grant")
+            return next(iter(commands)) if commands else None
+        grant_args=until(allowed,20,"native-allowed-command-missing")
+        need(grant_args[:2]==(project_id,instance) and all(ident(value) for value in grant_args[2:]),
+             "native-approval-owned-by-another-project")
+        _, applied=command("version-edit-submit",*grant_args,"--reviewed",expected="version-edit-request")
+        apply_request=ident(applied["response"]["value"]["origin"]["requestId"])
+        def settle_apply():
+            _, item=command("version-edit-status",project_id,instance,apply_request,expected="version-edit-request")
+            value=item["response"]["value"]
+            need(value["origin"]["requestId"]==apply_request and value["grantId"]==grant_args[2] and value["doNotReplay"],
+                 "submitted-receipt-did-not-belong-to-the-original-approval")
+            return value if value["phase"]=="final" and value["settlement"]=="settled" else None
+        actual=until(settle_apply,60,"exact-cli-original-save-uncertain")
+        need(actual["result"]=={"effect":"committed","journal":"clean","cancelled":False,"applySubmitted":True}
+             and version_path.read_bytes()==new and
+             all(file_hash(project / name)==digest for name,digest in original.items() if name!=VERSION_FILE),
+             "cli-commit-receipt-or-file-outcome-mismatch")
+        facts["onlyReviewedVersionSavedAndOriginalJournalClean"] = True
+        save()
+        ui.node("Submitted version values saved",category="statictext",contains=True)
+        after=(file_hash(version_path),version_path.stat().st_ino)
+        facts["spentExactApprovalDidNotRepeat"] = denied("version-edit-submit",*grant_args,"--reviewed")
+        need((file_hash(version_path),version_path.stat().st_ino)==after,"spent-approval-mutated-version")
+        ui.page("Project settings")
+        rows=ui.command("tree.snapshot",limit=800)["nodes"]
+        if not any(row["name"]=="Turn off access" and row["visible"] for row in rows):
+            ui.click("Advanced · CLI / AI access",category="disclosuretriangle",contains=True)
+        ui.click("Turn off access",category="button")
+        ui.node("Off at last check",category="statictext",contains=True)
+        facts["postRevocationObservationDenied"] = denied("observe",project_id)
 
     def cli_read_journey():
         receipts = results["installedCliReads"] = {}
@@ -2640,6 +2749,7 @@ if action == "read", label == "Keep reviewing" {
             "git-commit": ("git-local-review-cancel-and-commit", git_observation),
             "git-branches": ("read-create-rename-switch-exact-local-branches", git_branches),
             "release-initialization": ("initialize-exact-release-files-cancel-repeat-and-refuse-conflict", release_initialization),
+            "cli-version": ("cli-version-review-separate-consent-and-one-exact-save", cli_version_journey),
             "git-init": ("never-adopt-existing-git-and-initialize-exact-empty-project", git_initialize),
             "git-stale-stage": ("refuse-changed-reviewed-file-preserve-existing-index", git_observation),
             "vault-restart-stable": ("vault-restart-reassess", vault_journey),
@@ -2663,7 +2773,7 @@ if action == "read", label == "Keep reviewing" {
         if suite in independent_journeys:
             name, journey = independent_journeys[suite]
             if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
-                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable", "artifact-scope", "installation-audit", "git-auth-boundaries", "git-auth-invalid", "release-initialization"})):
+                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable", "artifact-scope", "installation-audit", "git-auth-boundaries", "git-auth-invalid", "release-initialization","cli-version"})):
                     scenario(name, journey)
                 else:
                     scenarios[name] = dict(status="Blocked", reason="Fixture project selection failed")
