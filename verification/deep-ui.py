@@ -60,7 +60,7 @@ SUITE_SCENARIOS = {
     "vault-lifecycle": {"native-console-admission", "project-picker-and-saved-config", "vault-cancel-lock-reopen"},
     "recovery-idle": {"native-console-admission", "project-picker-and-saved-config", "empty-original-build-input-inspect-with-no-recovery"},
     "installation-audit": {"native-console-admission", "project-picker-and-saved-config", "installation-read-only-correspondence"},
-    "git-auth-invalid": {"native-console-admission", "project-picker-and-saved-config", "invalid-session-token-denied-and-cleared"},
+    "git-auth-invalid": {"native-console-admission", "project-picker-and-saved-config", "blank-sandbox-native-secure-field"},
     "git-auth-boundaries": {"native-console-admission", "project-picker-and-saved-config", "github-malformed-repository-refusal"},
     "artifact-scope": {"native-console-admission", "project-picker-and-saved-config", "aab-readback-and-malformed-refusal"},
     "vault-backup": {"native-console-admission", "project-picker-and-saved-config", "vault-backup-restore-unassigned"},
@@ -1329,39 +1329,11 @@ def observe(work, action, media, suite):
                 and row["name"] in {"",token_label} and row["enabled"] and row["text"]==""]
         need(len(fields)==1 and fields[0]["bounds"],"unique-blank-password-field-in-original-form")
         ui.command("element.click",snapshot_id=tree["snapshot_id"],id=fields[0]["id"])
-        ui.command("text.insert",text="ghp_" + ("0" * 36))
-        ui.click(command, category="button", region=region)
-        fact = results["gitInputRefusals"] = {"syntheticInertValueSubmittedOnce":True}
-        save()
-        def denied():
-            rows = ui.command("tree.snapshot", limit=800)["nodes"]
-            labels = {label for node in rows if node["visible"] for label in (node["text"],node["name"])}
-            need(not {"Connected for read-only checks","Account verified — repository not yet checked"} & labels,
-                 "invalid-synthetic-token-established-connection")
-            return any("Authentication was refused. Retire the original request before explicitly authenticating again." in label
-                       for label in labels)
-        until(denied, 45, "original-invalid-token-denial-unobserved")
-        fact["installedAppReportedAuthenticationDenied"] = True
-        ui.click("Check connection status", category="button", region=region)
-        _, disconnect = ui.node("Disconnect original connection", category="button", region=region)
-        if disconnect["enabled"]:
-            ui.click("Disconnect original connection", category="button", region=region)
-        summary="Connection details, workflow checks & help"
-        if not any("No retained native session." in r["text"] for r in ui.command("tree.snapshot",limit=800)["nodes"] if r["visible"]):
-            _, disclosure=ui.reveal(summary,category="disclosuretriangle")
-            box=disclosure["bounds"]
-            ui.command("pointer.click",x=box["x"]+min(30,box["width"]//2),y=box["y"]+box["height"]//2)
-        def original_denial_clean():
-            rows=ui.command("tree.snapshot",limit=800)["nodes"]
-            no_session=any("No retained native session." in row["text"] for row in rows if row["visible"])
-            stopped=[row for row in rows if row["visible"] and row["role"]=="button"
-                     and row["name"]=="Disconnect original connection"]
-            return no_session and len(stopped)==1 and not stopped[0]["enabled"]
-        until(original_denial_clean,18,"original-invalid-token-cleanup-unconfirmed")
-        need(all(file_hash(project / path) == digest for path,digest in original.items()),
-             "invalid-token-mutated-project")
-        fact["noSessionRetainedAndProjectUnchanged"] = True
-
+        # Admit only the blank original secure field. The separate native
+        # verifier initiates the credential action after the driver stops.
+        secretless = {"pid":ui.payload_pid(), "loopbackPort":int(json.loads(connection.read_bytes())["url"].rsplit(":", 1)[1])}
+        (work / "PAT-INPUT-READY.json").write_text(json.dumps(secretless)+"\n")
+        results["gitInputRefusals"]={"credentiallessSecureFieldAdmitted":True}
     def aab_readback():
         ui.page("Build files")
         consent = "Confirm selected artifact inspection"
@@ -3065,7 +3037,7 @@ print("original-native-close-sent")
             "installation-audit": ("installation-read-only-correspondence", installation_audit),
             "recovery-idle": ("empty-original-build-input-inspect-with-no-recovery", recovery_idle),
             "git-auth-boundaries": ("github-malformed-repository-refusal", github_input_boundaries),
-            "git-auth-invalid": ("invalid-session-token-denied-and-cleared", github_invalid_token),
+            "git-auth-invalid": ("blank-sandbox-native-secure-field", github_invalid_token),
         }
         if suite in independent_journeys:
             name, journey = independent_journeys[suite]
