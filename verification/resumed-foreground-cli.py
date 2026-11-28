@@ -41,6 +41,15 @@ def body(payload, kind):
     require(element["kind"] == kind, "response-kind")
     return element["value"]
 
+def denied_code(payload):
+    if payload.get("ok") is False and "response" not in payload:
+        return payload.get("error")
+    response = payload.get("response")
+    if isinstance(response, dict) and response.get("kind") == "error":
+        return response.get("value")
+    return None
+
+
 def wait_for_access(proc, seconds):
     end = time.monotonic()+seconds
     while time.monotonic()<end:
@@ -103,22 +112,21 @@ def exercise():
             record("empty-history")
             outsider="0" * 31 + ("2" if pid.endswith("1") else "1")
             code,payload=invoke("observe",outsider)
-            require(code == 4 and payload.get("error") == "access_denied", "unscoped-project-not-denied")
+            require(code == 4 and denied_code(payload) == "access_denied", "unscoped-project-not-denied")
             record("unscoped-read-refused")
             # These are status-only probes for nonexisting request identities.
             # Never dispatch an action or open a write session.
             request="2"*32
             probes = ("local-check-status","tool-setup-status","android-build-status","ios-archive-status",
                       "git-index-status","git-commit-status","git-repository-status","git-remote-status",
-                      "github-status","configuration-status","initialization-status","workflow-edit-status",
+                      "github-status","identity-request-status","configuration-status","initialization-status","workflow-edit-status",
                       "metadata-text-status","metadata-images-status","local-history-status","store-status","play-cleanup-status")
             closed={}
             for command in probes:
                 exit_code, reply=invoke(command,pid,service,request)
-                safe_error=reply.get("error")
+                safe_error=denied_code(reply)
                 require(exit_code != 0 and isinstance(safe_error,str) and re.fullmatch(r"[a-z_]{1,32}",safe_error),
                         "foreground-restricted-status-outcome")
-                require(reply.get("response") is None, "foreground-restricted-status-returned-data")
                 closed[command]=[exit_code,safe_error]
                 record("restricted-status",closed)
             second=call(*args,"15")
