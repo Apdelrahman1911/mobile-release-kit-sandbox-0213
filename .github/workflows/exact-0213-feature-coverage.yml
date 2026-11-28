@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [version-storage]
+        suite: [vault-corrupt]
     env:
       MRK_UI_SUITE: ${{ matrix.suite }}
       RELEASE_SOURCE: 7e2b0eaa4e320f72a82468c84d4c61e322dbe7fc
@@ -149,11 +149,6 @@ jobs:
             MRK_UI_WORK="$work" python3 -I -B reviewed-verification/verification/prepare-predecessor.py
           fi
           unset GH_TOKEN
-          if [[ "$MRK_UI_SUITE" == version-storage ]]; then
-            mkdir "$work/fault-volume"
-            hdiutil create -size 64m -fs APFS -volname MRKCapacityFixture -type UDIF "$work/fault.dmg"
-            hdiutil attach "$work/fault.dmg" -nobrowse -owners on -mountpoint "$work/fault-volume"
-          fi
           python3 -I -B desktop/tools/macos_release_ui.py install "$media" "$work" --suite "$MRK_UI_SUITE"
       - name: Admit the existing private signed Android fixture as test data
         if: matrix.suite == 'artifact-scope'
@@ -250,14 +245,6 @@ jobs:
             sleep 1
           done
           python3 -I -B desktop/tools/macos_release_ui.py require "$RUNNER_TEMP/signed-ui-media" "$MRK_UI_WORK" --suite "$MRK_UI_SUITE"
-      - name: Detach only the original disposable storage image
-        if: ${{ always() && env.MRK_UI_WORK != '' }}
-        run: |
-          set -euo pipefail
-          [[ "$MRK_UI_WORK" == "$RUNNER_TEMP"/mrk-signed-ui.* ]]
-          if [[ -f "$MRK_UI_WORK/evidence/APFS-FIXTURE.json" ]] || mount | grep -F " on $MRK_UI_WORK/fault-volume ("; then
-            hdiutil detach "$MRK_UI_WORK/fault-volume"
-          fi
       - name: Retain UI evidence from synthetic sessions only
         id: evidence
         if: ${{ !cancelled() && env.MRK_UI_WORK != '' }}
