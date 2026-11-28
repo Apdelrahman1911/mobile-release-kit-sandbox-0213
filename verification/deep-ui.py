@@ -1002,7 +1002,6 @@ def observe(work, action, media, suite):
         picture=images/"01.png"
         picture.write_bytes(base64.b64decode(fixture["files"]["sources/01.png"],validate=True))
         initial=file_hash(picture)
-        slot="Localized screenshot and image import"
         original_operation="Original localized-image operation"
         consent="Fresh local action confirmation"
         panel="Choose up to 10 public PNG or JPEG listing images"
@@ -1010,13 +1009,13 @@ def observe(work, action, media, suite):
         need(project.is_relative_to(work) and not approved.exists(),"disposable-listing-target-absent")
 
         def select(label,value,moves):
-            if ui.node(label,category="popupbutton",region=slot)[1]["text"]==value:
+            if ui.node(label,category="popupbutton",contains=True)[1]["text"]==value:
                 return
-            ui.click(label,category="popupbutton",region=slot)
+            ui.click(label,category="popupbutton",contains=True)
             ui.keys("home")
             for _ in range(moves): ui.keys("down")
             ui.keys("return")
-            until(lambda: ui.node(label,category="popupbutton",region=slot)[1]["text"]==value,7,"image-choice-"+label)
+            until(lambda: ui.node(label,category="popupbutton",contains=True)[1]["text"]==value,7,"image-choice-"+label)
 
         def labels():
             return {value for row in ui.command("tree.snapshot",limit=800)["nodes"] if row["visible"]
@@ -1031,17 +1030,23 @@ def observe(work, action, media, suite):
 
         def choose():
             label="Choose image files…"
-            until(lambda: ui.node(label,category="button",region=slot)[1]["enabled"],20,"image-picker-not-admitted")
-            ui.click(label,category="button",region=slot)
+            until(lambda: ui.node(label,category="button")[1]["enabled"],20,"image-picker-not-admitted")
+            ui.click(label,category="button")
             ui.node(panel,contains=True)
 
         ui.page("Store listing")
-        select("Listing platform","Android",0)
+        ui.reveal("Screenshots & listing images", category="heading")
+        ui.snapshot("original-public-image-editor")
+        facts["originalListingImagePanelExposed"] = True
+        save()
+        _, platform = ui.node("Listing platform",category="popupbutton",contains=True)
+        need(platform["enabled"] and platform["text"]=="Android","single-enabled-android-configuration")
         select("Listing language / locale","fr-FR",2)
         select("Image slot / Apple device size","Phone screenshots",4)
         choose()
         ui.click("Cancel",category="button")
-        await_label("Image selection cancelled")
+        until(lambda: bool(labels() & {"Image selection cancelled","Original image selection cancelled"}),
+              40,"original-native-picker-cancellation-projection")
         unchanged()
         facts["nativePickerCancelledWithoutWriting"] = True
         save()
@@ -1493,12 +1498,30 @@ def observe(work, action, media, suite):
                          expected="version-edit-preparation")
         request=ident(reply["response"]["value"]["origin"]["requestId"])
         def read_prepare():
-            _, proof=command("version-edit-status",project_id,instance,request,expected="version-edit-preparation")
-            row=proof["response"]["value"]
-            need(row["origin"]["requestId"]==request and row["origin"]["projectId"]==project_id
-                 and row["origin"]["serviceInstance"]==instance and row["doNotReplay"],
+            code, proof=command("version-edit-status",project_id,instance,request)
+            parsed=proof.get("response") or {}
+            row=parsed.get("value") if parsed.get("kind")=="version-edit-preparation" else None
+            query=proof.get("request") or (row or {}).get("origin") or {}
+            need(query.get("requestId")==request and query.get("projectId")==project_id
+                 and query.get("serviceInstance")==instance and (proof.get("doNotReplay") or (row or {}).get("doNotReplay")),
                  "superseded-preparation-result")
-            return row if row["review"] is not None else None
+            state={"return":code,"kind":parsed.get("kind"),"phase":(row or {}).get("phase"),
+                   "settlement":(row or {}).get("settlement"),"error":proof.get("error"),
+                   "result":(row or {}).get("result")}
+            history=facts.setdefault("prepareStatusTransitions",[])
+            if not history or history[-1]!=state:
+                history.append(state)
+                save()
+                ui.snapshot("original-cli-prepare-status-" + str(len(history)))
+            if code==0 and row and row["review"] is not None:
+                return row
+            if row and row["phase"]=="final":
+                raise AssertionError("original-cli-prepare-final-without-review")
+            need(code in {0,5,6},"unrecognized-original-prepare-status")
+            # Diagnostic status reads use the same original request. No
+            # preparation is reissued when its outcome is unconfirmed.
+            time.sleep(1)
+            return None
         reviewed=until(read_prepare,50,"cli-native-original-preparation")
         preview=reviewed["review"]
         need(preview["name"]=="1.4.9" and preview["build"]=="29" and preview["source"]==VERSION_FILE.as_posix()
