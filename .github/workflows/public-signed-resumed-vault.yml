@@ -1,0 +1,98 @@
+name: Exact signed Desktop current native empty and populated vault journeys
+on:
+  push:
+    branches: [verify/exact-0213-feature-coverage]
+    paths: ['.github/workflows/public-signed-resumed-vault.yml', 'verification/resumed-vault-suite.py']
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+jobs:
+  native:
+    if: >-
+      github.repository_id == '1474053971' && github.actor == 'Apdelrahman1911' &&
+      github.event.repository.private == false && github.event_name == 'push' &&
+      github.ref == 'refs/heads/verify/exact-0213-feature-coverage'
+    runs-on: macos-26
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        case: [empty-vault, populated-vault]
+    env:
+      MRK_XCTEST_CASE: ${{ matrix.case }}
+      MRK_SOURCE: '40cb526bab5fa275cf1cfa87240af809ec421e7c'
+      MRK_TREE: 'daa61b81d28558607705bcac1cc85196bae3cff3'
+      MRK_BUILD: '46160214009'
+      MRK_CARRIER: '46172133517'
+      MRK_CARRIER_ATTEMPT: '1'
+    steps:
+      - name: Admit a fresh hosted Apple Silicon console
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RUNNER_KIND" == github-hosted && "$RUNNER_ARCH" == ARM64 && $(uname -m) == arm64 ]]
+          [[ $(sw_vers -productVersion) == 26.* && $(id -un) == runner && $(id -u) != 0 ]]
+          [[ ! -e "/Applications/Mobile Release Kit.app" && ! -e "/Library/Application Support/MobileReleaseKit" ]]
+          [[ ! -e "$HOME/Library/Application Support/dev.mobile-release-kit.desktop" ]]
+          work=$(mktemp -d "$RUNNER_TEMP/mrk-native-xctest.XXXXXXXX")
+          printf 'MRK_XCTEST_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: '40cb526bab5fa275cf1cfa87240af809ec421e7c'
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: sandbox
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.14.7'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: '46172133517'
+          name: 'macos-release-frozen-40cb526bab5fa275cf1cfa87240af809ec421e7c-46172133517-1'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/exact-native-xctest-media
+      - name: Verify protected media provenance
+        working-directory: product
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$MRK_SOURCE" && $(git rev-parse 'HEAD^{tree}') == "$MRK_TREE" ]]
+          media="$RUNNER_TEMP/exact-native-xctest-media"
+          python3 -I -B desktop/tools/macos_release_media.py verify "$media" \
+            --source "$MRK_SOURCE" --tree "$MRK_TREE" --build-run "$MRK_BUILD" --carrier-run "$MRK_CARRIER"
+          for asset in "$media"/*; do
+            gh attestation verify "$asset" --repo Apdelrahman1911/mobile-release-kit \
+              --source-ref refs/heads/main --source-digest "$MRK_SOURCE" --deny-self-hosted-runners \
+              --signer-workflow Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-macos-installed.yml
+          done
+      - name: Execute the exact installed native user journey
+        working-directory: product
+        run: |
+          set -euo pipefail
+          umask 077
+          test -z "${GH_TOKEN:-}"
+          file=desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
+          overlay=../sandbox/verification/resumed-vault-suite.swift
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '165f0fa4dd1972683fc8967cb5d434965bbabdba64b37bd949231b7f869f8c26' ]]
+          cp "$overlay" "$file"
+          [[ $(git diff --name-only) == "$file" ]]
+          git diff --check
+          python3 -I -B ../sandbox/verification/resumed-vault-suite.py "$RUNNER_TEMP/exact-native-xctest-media"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() && env.MRK_XCTEST_WORK != '' }}
+        with:
+          name: signed-native-xctest-${{ matrix.case }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_XCTEST_WORK }}/NATIVE-XCTEST.json
+          if-no-files-found: error
+          retention-days: 30
