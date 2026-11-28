@@ -105,6 +105,7 @@ jobs:
             cp verification/initialization-inventory.swift desktop/tools/initialization-inventory.swift
           else
             cp sandbox-test-source/verification/public-git-observer.py desktop/tools/macos_release_ui.py
+            cp sandbox-test-source/verification/git-original-controls.swift desktop/tools/git-original-controls.swift
           fi
       - name: Bind assets and attestations and install the exact signed DMG
         env:
@@ -211,7 +212,7 @@ jobs:
                 observerExit:$summary[0].observerExit,status:($summary[0].scenarios), failureCodes:$summary[0].failureCodes,
                 diagnosticStages:(.diagnosticStages//[]),
                 branchFacts:(.gitBranches//{}|{observedOriginalLocalBranchControls,twoOriginalLocalRefsObserved,
-                   createdExactBranchWithoutSwitching,renamedExactCurrentRefWithoutChangingFiles,switchedToExactOriginalTarget,nativeReviewStatusMarkers,exactReviewSectionObserved,originalBranchAction,nativeActionOutcomes,nativeRefusalReasons,refusalKeptOriginalRefsAndContents}),
+                   createdExactBranchWithoutSwitching,renamedExactCurrentRefWithoutChangingFiles,switchedToExactOriginalTarget,nativeReviewStatusMarkers,exactReviewSectionObserved,originalBranchAction,nativeActionOutcomes,nativeControls,nativeRefusalReasons,refusalKeptOriginalRefsAndContents}),
                 initializationFacts:(.releaseInitialization//{}|{reviewCancellationKeptOriginalFiles,
                    exactConfigCallersMetadataAndIgnoreReadback,noOpKeepsAllFileIdentities,customizedCallerRefusedWithoutChanges, latestPlanMissingRelativePaths, latestPlanApplyDisabledBeforeConsent,
                    shortPinRefusedBeforeAnyWrite,invalidPinStatusMarkers,invalidPinOriginalFilesUnchangedAtTimeout})}

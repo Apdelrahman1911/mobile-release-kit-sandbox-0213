@@ -919,6 +919,17 @@ def observe(work, action, media, suite):
             ui.keys("command", "a")
             ui.command("text.insert", text=value)
 
+        def native_control(operation, group, label, expected):
+            helper = Path(__file__).with_name("git-original-controls.swift")
+            notice = call("/usr/bin/swift", str(helper), str(ui.payload_pid()), operation, group, label,
+                          timeout=32).stdout.decode("ascii").strip()
+            need(notice in {"admission", "window", "group", "control", "unknown-enabled", "enabled-before-consent",
+                            "disabled-before-consent", "disabled", "not-unchecked", "refused", "pressed",
+                            "checked", "not-checked"}, "unknown-git-native-control")
+            fact.setdefault("nativeControls", {})[operation] = notice
+            save()
+            need(notice == expected, "git-native-" + operation + "-did-not-confirm")
+
         def apply(review, heading, action, consent, outcome):
             next_status = time.monotonic() + 2
             markers = set()
@@ -982,10 +993,9 @@ def observe(work, action, media, suite):
                 raise
             results["diagnosticStages"].append("git-original-review-visible")
             save()
-            need(git_has(action, "button", review) and not git_has(action, "button", review, enabled=True),
-                 "git-branch-apply-admitted-before-consent")
-            ui.click(consent, category="checkbox", region=review)
-            ui.click(action, category="button", region=review)
+            native_control("proof", review, action, "disabled-before-consent")
+            native_control("consent", review, consent, "checked")
+            native_control("apply", review, action, "pressed")
             results["diagnosticStages"].append("git-original-confirmation-submitted")
             save()
             wait_for_git_original(outcome, action_status, outcome=None)
@@ -1065,8 +1075,7 @@ def observe(work, action, media, suite):
             need(values.count(created) == 1, "branch-create-field-value")
             results.setdefault("diagnosticStages", []).append("git-request-create-review")
             save()
-            runnable("Review new local branch", group)
-            ui.click("Review new local branch", category="button", region=group)
+            native_control("review", group, "Review new local branch", "pressed")
             apply("Review new local branch", "Create " + created + " locally", "Create this local branch",
                   "I reviewed this name and starting commit; keep my current branch and files unchanged.", "Local branch created")
             expected_refs = original_refs | {branch_ref(created): original_head}
@@ -1081,8 +1090,7 @@ def observe(work, action, media, suite):
             results.setdefault("diagnosticStages", []).append("git-enter-rename")
             save()
             field("New local branch name", renamed, "Rename current local branch")
-            runnable("Review branch rename", "Rename current local branch")
-            ui.click("Review branch rename", category="button", region="Rename current local branch")
+            native_control("review", "Rename current local branch", "Review branch rename", "pressed")
             apply("Review local branch rename", "Rename main to " + renamed, "Rename this local branch",
                   "I reviewed the old and new names. Rename only this local branch.", "Local branch renamed")
             del expected_refs[start_branch]
@@ -1105,8 +1113,7 @@ def observe(work, action, media, suite):
             ui.keys("return")
             until(lambda: any(node["text"]==alternate for node in git_nodes(
                 switch_region, "Local branch", "popupbutton")), 5, "branch-picker-exact-alternate")
-            runnable("Review branch switch", switch_region)
-            ui.click("Review branch switch", category="button", region=switch_region)
+            native_control("review", switch_region, "Review branch switch", "pressed")
             apply("Review local branch switch", "Switch to " + alternate, "Switch to this local branch",
                   "I reviewed the target branch and listed content changes. Switch this clean checkout only.", "Local branch switched")
             changed_rows = file_map()
