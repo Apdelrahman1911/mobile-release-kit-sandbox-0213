@@ -515,7 +515,10 @@ class UI:
                     # Use the OS's normal reopen event and retain the driver failure.
                     # A different process or window cannot admit the journey.
                     ownership = self.command("takeover.status")
-                    if ownership["human_takeover"] or ownership["lease"]:
+                    takeover = ownership["human_takeover"]
+                    focus_evidence["activeHumanTakeover"] = takeover["active"] is True
+                    focus_evidence["deviceLeasePresent"] = ownership["lease"] is not None
+                    if takeover["active"] is not False or ownership["lease"] is not None:
                         raise Blocked("The macOS console is reserved or under human control")
                     focus_evidence["focusMethod"] = "launch-services-reopen"
                     call("/usr/bin/open", "-a", str(APP), timeout=15)
