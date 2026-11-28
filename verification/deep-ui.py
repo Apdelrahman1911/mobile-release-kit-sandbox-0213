@@ -63,6 +63,7 @@ SUITE_SCENARIOS = {
     "vault-upgrade": {"native-console-admission", "project-picker-and-saved-config", "vault-predecessor-upgrade-reopen"},
     "version-keyboard": {"native-console-admission", "project-picker-and-saved-config", "keyboard-cancel-version-confirmation"},
     "version-storage": {"native-console-admission", "project-picker-and-saved-config", "isolated-apfs-enospc-write-preserves-source"},
+    "version-substitution": {"native-console-admission", "project-picker-and-saved-config", "refuse-replacing-the-reviewed-version-file-with-a-symlink"},
     "version-permissions": {"native-console-admission", "project-picker-and-saved-config", "denied-version-write-preserves-source"},
     "webcontent-interruption": {"native-console-admission", "project-picker-and-saved-config", "interrupt-only-owned-webcontent-during-version-review"},
     "version-kill": {"native-console-admission", "project-picker-and-saved-config", "interrupted-version-review-no-replay"},
@@ -2135,6 +2136,47 @@ if action == "read", label == "Keep reviewing" {
             need(os.statvfs(mounted).f_bavail > 0, "apfs-fixture-did-not-reclaim-capacity")
             fact["reclaimedDisposableVolumeCapacity"] = True
             return
+        if suite == "version-substitution":
+            need(os.environ.get("GITHUB_ACTIONS")=="true" and owner.stat().st_uid==os.getuid()!=0
+                 and not target.is_symlink() and (target.stat().st_nlink==1),
+                 "only-owned-disposable-file-is-replaceable")
+            backup = work / "retained-original-version.properties"
+            foreign = work / "untouched-alternate-project-version.properties"
+            original_inode = target.stat().st_ino
+            original_body = target.read_bytes()
+            foreign_body = b"VERSION_NAME=99.8.7\nBUILD_NUMBER=123456\n"
+            with foreign.open("xb") as file:
+                file.write(foreign_body)
+            foreign_inode = foreign.stat().st_ino
+            need(not backup.exists() and target.is_relative_to(project), "unexpected-test-custody")
+            target.rename(backup)
+            target.symlink_to(foreign)
+            need(target.is_symlink() and target.resolve()==foreign and backup.stat().st_ino==original_inode,
+                 "actual-version-source-substitution-missing")
+            fact["ownedFixtureReplacedAfterExplicitReview"] = True
+            save()
+            _, control = ui.node("Save version values",category="button")
+            if control["enabled"]:
+                ui.click("Save version values",category="button")
+                fact["sentOneOriginalReviewedApply"] = True
+            status = {"Version operation settled — no success assumed", "Version outcome or cleanup is unverified",
+                      "Submitted version values saved", "This review is no longer eligible."}
+            seen = until(lambda: {label for node in ui.command("tree.snapshot", limit=800)["nodes"] if node["visible"]
+                                  for label in (node["name"], node["text"]) if label in status or label.startswith("This review is no longer eligible.")},
+                         55,"no-original-outcome-for-substituted-version-input")
+            fact["observedOriginalOutcome"] = sorted(seen)
+            save()
+            need("Submitted version values saved" not in seen and
+                 ("Version operation settled — no success assumed" in seen or
+                   any(label.startswith("This review is no longer eligible.") for label in seen)),
+                 "substituted-file-has-no-confirmed-refusal")
+            need(target.is_symlink() and target.readlink()==foreign and foreign.read_bytes()==foreign_body
+                 and foreign.stat().st_ino==foreign_inode and backup.read_bytes()==original_body
+                 and backup.stat().st_ino==original_inode, "refusal-altered-foreign-source-or-held-original")
+            need(all(file_hash(project/path)==digest for path,digest in original.items() if path!=VERSION_FILE),
+                 "refusal-altered-unrelated-project-file")
+            fact["heldOriginalAndUnrelatedSymlinkTargetPreserved"] = True
+            return
         if suite == "version-permissions":
             mode = stat.S_IMODE(owned.st_mode)
             try:
@@ -2302,6 +2344,7 @@ if action == "read", label == "Keep reviewing" {
             "vault-restart": ("vault-restart-reassess", vault_journey),
             "version-keyboard": ("keyboard-cancel-version-confirmation", version_fault_journey),
             "version-permissions": ("denied-version-write-preserves-source", version_fault_journey),
+            "version-substitution": ("refuse-replacing-the-reviewed-version-file-with-a-symlink", version_fault_journey),
             "version-storage": ("isolated-apfs-enospc-write-preserves-source", version_fault_journey),
             "version-kill": ("interrupted-version-review-no-replay", version_fault_journey),
             "webcontent-interruption": ("interrupt-only-owned-webcontent-during-version-review", version_fault_journey),
