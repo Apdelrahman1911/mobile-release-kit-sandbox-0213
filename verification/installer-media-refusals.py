@@ -88,7 +88,7 @@ def run():
         # back to that volume. A separate mounted filesystem exercises the
         # distinct target contract that the postinstall hook can observe.
         alternate = WORK / "AlternateTarget.dmg"
-        invoke("/usr/bin/hdiutil", "create", "-size", "64m", "-fs", "HFS+", "-format", "UDRW",
+        invoke("/usr/bin/hdiutil", "create", "-size", "64m", "-fs", "APFS",
                "-volname", "MRK-Alternate-Target", str(alternate))
         with mounted(alternate, readonly=False) as target:
             assert target.stat().st_dev != Path("/").stat().st_dev
