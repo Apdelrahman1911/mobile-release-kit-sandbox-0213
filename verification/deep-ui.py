@@ -46,6 +46,7 @@ SUITE_SCENARIOS = {
     "workspace": EXPECTED_SCENARIOS,
     "metadata": {"native-console-admission", "project-picker-and-saved-config", "metadata-negative-cancel-save-readback"},
     "projects": {"native-console-admission", "project-picker-and-saved-config", "project-switch-and-cli-isolation"},
+    "cli-expiry": {"native-console-admission", "project-picker-and-saved-config", "read-grant-expires-without-renewal"},
     "cli-read": {"native-console-admission", "project-picker-and-saved-config", "installed-cli-read-data-and-refusals"},
     "git-commit": {"native-console-admission", "project-picker-and-saved-config", "git-local-review-cancel-and-commit"},
     "git-index": {"native-console-admission", "project-picker-and-saved-config", "git-index-review-stage-unstage"},
@@ -1101,6 +1102,70 @@ def observe(work, action, media, suite):
         ui.node("Off at last check", category="statictext", contains=True)
         need(call(str(CLI), "status", "--json", check=False).returncode == 4, "cli-native-revocation")
 
+    def cli_expiry_journey():
+        def run_read(command, *args):
+            result = call(str(CLI), command, *args, "--json", check=False, timeout=15)
+            reply = json.loads(result.stdout)
+            need(reply["version"] == 1, "installed-cli-wire-version")
+            return result.returncode, reply
+
+        def is_denied(command, *args):
+            ret, value = run_read(command, *args)
+            return ret == 4 and (value.get("error") == "access_denied"
+                                 or value.get("response") == {"kind": "error", "value": "access_denied"})
+
+        ui.page("Project settings")
+        ui.click("Advanced · CLI / AI access", category="disclosuretriangle", contains=True)
+        ui.click("Check access", category="button")
+        ui.node("Off at last check", category="statictext", contains=True)
+        cold, _ = run_read("status")
+        need(cold in {3, 4}, "read-access-before-explicit-grant")
+        ui.click("Allow selected project for 1 hour", category="button")
+        ui.node("1 project was allowed at last check", category="statictext", contains=True)
+        ret, rows = run_read("projects")
+        need(ret == 0 and rows["response"]["kind"] == "projects" and len(rows["response"]["value"]) == 1,
+             "scope-of-single-expiring-grant")
+        project_id = rows["response"]["value"][0]["projectId"]
+        ret, observed = run_read("observe", project_id)
+        need(ret == 0 and observed["response"]["kind"] == "observation" and
+             observed["response"]["value"]["observation"]["configuration"]["sha256"] == original[CONFIG_FILE],
+             "original-leased-observation")
+        ret, status = run_read("status")
+        need(ret == 0 and status["response"]["kind"] == "info", "granted-status-unavailable")
+        original_pid = ui.payload_pid()
+        time_left = status["response"]["value"]["remainingAccessMs"]
+        need(3_530_000 <= time_left <= 3_600_000, "exact-real-hour-grant")
+        start = time.monotonic()
+        deadline = start + time_left / 1000
+        observed_lifetime = results["cliExpiry"] = {"initialRemainingMs": time_left, "sameProcess": True,
+                                                   "observedBeforeGrant": cold, "checkedRemainingMs": []}
+        save()
+        previous = time_left
+        while True:
+            seconds = deadline - time.monotonic()
+            if seconds <= 7:
+                break
+            time.sleep(min(120, seconds - 7))
+            need(ui.payload_pid() == original_pid, "original-app-ended-before-expiration")
+            ret, sample = run_read("status")
+            need(ret == 0 and sample["response"]["kind"] == "info", "permission-ended-before-known-expiration")
+            value = sample["response"]["value"]["remainingAccessMs"]
+            need(0 < value < previous, "read-renewed-original-grant")
+            observed_lifetime["checkedRemainingMs"].append(value)
+            previous = value
+            save()
+        if time.monotonic() < deadline + 0.5:
+            time.sleep(deadline + 0.5 - time.monotonic())
+        until(lambda: is_denied("observe", project_id), 10, "expired-lease-still-authorized")
+        need(ui.payload_pid() == original_pid, "app-restarted-during-expiration-observation")
+        observed_lifetime["elapsedSeconds"] = round(time.monotonic() - start, 2)
+        observed_lifetime["oldScopeDeniedByFreshCliProcess"] = True
+        ui.click("Check access", category="button")
+        ui.node("Off at last check", category="statictext", contains=True)
+        need(is_denied("observe", project_id), "status-check-regranted-access")
+        need(all(file_hash(project / name) == digest for name, digest in original.items()), "cli-expiry-changed-project")
+        observed_lifetime["panelDenialAndUnchangedProject"] = True
+
     def cli_read_journey():
         receipts = results["installedCliReads"] = {}
 
@@ -1983,6 +2048,7 @@ if action == "read", label == "Keep reviewing" {
             "metadata": ("metadata-negative-cancel-save-readback", metadata_journey),
             "projects": ("project-switch-and-cli-isolation", project_switch_and_isolation),
             "cli-read": ("installed-cli-read-data-and-refusals", cli_read_journey),
+            "cli-expiry": ("read-grant-expires-without-renewal", cli_expiry_journey),
             "git-index": ("git-index-review-stage-unstage", git_observation),
             "git-commit": ("git-local-review-cancel-and-commit", git_observation),
             "vault-restart-stable": ("vault-restart-reassess", vault_journey),
