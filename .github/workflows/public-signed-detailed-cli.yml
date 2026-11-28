@@ -84,7 +84,7 @@ jobs:
           test -z "${GH_TOKEN:-}"
           file=desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
           overlay=../sandbox/verification/native-detailed-cli.swift
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == 'e0759b3420f712415d1d2305faac8edea4e14abdda05228632babdae52e260eb' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '19d6acc86e11e84c59f95fb526766449bf283497c80995318fe2124fb794b1d9' ]]
           cp "$overlay" "$file"
           [[ $(git diff --name-only) == "$file" ]]
           git diff --check

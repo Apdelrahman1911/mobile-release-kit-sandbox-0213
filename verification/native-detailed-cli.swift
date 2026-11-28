@@ -6564,7 +6564,9 @@ final class NormalAppUITests: XCTestCase {
         child.executableURL = OrdinaryLaunch.outerURL.appendingPathComponent("Contents/MacOS/mrk")
         child.arguments = arguments + ["--json"]
         child.standardOutput = output
-        child.standardError = output
+        // Prepare reports a human-readable request receipt on stderr before
+        // its machine-readable outcome. Decode only the protocol stream.
+        child.standardError = FileHandle.nullDevice
         let end = try clock.end(within: 12)
         try child.run()
         defer { if child.isRunning { child.terminate() } }
