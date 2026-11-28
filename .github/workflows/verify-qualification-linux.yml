@@ -1,4 +1,4 @@
-name: Consolidated qualification branch regressions on Linux
+name: Exact qualification branch standalone AAB regressions
 on:
   push:
     branches: [verify/exact-0213-feature-coverage]
@@ -16,17 +16,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Apdelrahman1911/mobile-release-kit
-          ref: '1414d1ed545659bd3cfafa49c89ce42908d1bee7'
+          ref: '009fe3a272024fc85cf031595f1f19d09638a3ef'
           persist-credentials: false
-      - name: Verify original test-only source and affected contracts
+      - name: Verify CLI compatibility and shared bounded ZIP policy
         env:
           PYTHONPATH: src
         run: |
           set -u
-          test "$(git rev-parse HEAD)" = '1414d1ed545659bd3cfafa49c89ce42908d1bee7' || exit 1
+          test "$(git rev-parse HEAD)" = '009fe3a272024fc85cf031595f1f19d09638a3ef' || exit 1
           status=0
-          python3 -B -m unittest discover -s tests/desktop -p 'test_android_provider_preparation.py' || status=1
-          python3 -B -m unittest discover -s tests/desktop -p 'test_macos_ios_pending_account.py' || status=1
-          python3 -B -m unittest discover -s tests/desktop -p 'test_macos_release_media.py' || status=1
-          python3 -B -m unittest discover -s tests/unit -p 'test_git_switch_owned.py' || status=1
+          python3 -B -m unittest tests.unit.test_cli_and_build || status=1
+          python3 -B -m unittest discover -s tests/desktop -p 'test_android_build_service.py' || status=1
+          python3 -B -m unittest discover -s tests/desktop -p 'test_android_zip*.py' || status=1
           exit "$status"
