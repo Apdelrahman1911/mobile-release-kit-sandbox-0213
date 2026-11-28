@@ -70,7 +70,7 @@ def run():
     install = MEDIA / "MobileReleaseKit-0.2.13-macos-arm64-Install.dmg"
     remove = MEDIA / "MobileReleaseKit-0.2.13-macos-arm64-Remove.dmg"
     fixture = WORK / "source"
-    fixture.mkdir(mode=0o700)
+    fixture.mkdir(mode=0o755)
     with mounted(install) as original:
         package = original / "Install.pkg"
         checksum = CHECK["digest"](package)
@@ -95,11 +95,22 @@ def run():
         out.write(inp.read(4096))
     check_refusal("damaged-package", installer(truncated), baseline)
 
+    for leaf in fixture.iterdir():
+        leaf.chmod(0o644)
+    control = WORK / "MatchingProducer.dmg"
+    invoke("/usr/bin/hdiutil", "create", "-srcfolder", str(fixture), "-fs", "HFS+", "-format", "UDRO",
+           "-volname", "MRK-Matching-Producer-Verification", str(control), timeout=180)
+    with mounted(control) as carrier:
+        status = installer(carrier / "Install.pkg")
+        RESULT["matchingCarrierControl"] = {"installerStatus": status, "originalPreserved": state_read() == baseline}
+        snapshot()
+        assert status == 0 and state_read() == baseline, "matching synthetic carrier could not prove this route"
+
     # The actual signed installer is reused byte-for-byte, but both sidecars
     # come from the attested remover and belong to a different native role.
     with mounted(remove) as removal:
         for name in ("producer.json", "producer.sig"):
-            shutil.copyfile(removal / name, fixture / name)
+            shutil.copyfile(removal / ("remove-" + name), fixture / name)
     mismatched = WORK / "WrongProducer.dmg"
     invoke("/usr/bin/hdiutil", "create", "-srcfolder", str(fixture), "-fs", "HFS+", "-format", "UDRO",
            "-volname", "MRK-Wrong-Producer-Verification", str(mismatched), timeout=180)
