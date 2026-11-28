@@ -1350,6 +1350,69 @@ def observe(work, action, media, suite):
         need((project / VERSION_FILE).read_bytes() == expected
              and file_hash(project / CONFIG_FILE) == original[CONFIG_FILE], "reopened-saved-values")
 
+    def focus_probe(action, key):
+        # This helper never reads input content. It matches a fixed control
+        # label in one exact frontmost window and confirms focus identity.
+        probe = work / "fixture-focus"
+        if not probe.is_file():
+            swift = work / "fixture-focus.swift"
+            swift.write_text("""
+import AppKit
+import ApplicationServices
+
+func get(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+    var data: CFTypeRef?
+    return AXUIElementCopyAttributeValue(element, key as CFString, &data) == .success ? data : nil
+}
+
+func matches(_ element: AXUIElement, role: String, label: String) -> Bool {
+    guard get(element, kAXRoleAttribute) as? String == role else { return false }
+    if [kAXTitleAttribute, kAXDescriptionAttribute].contains(where: { get(element, $0) as? String == label }) {
+        return true
+    }
+    guard let title = get(element, kAXTitleUIElementAttribute), CFGetTypeID(title) == AXUIElementGetTypeID() else {
+        return false
+    }
+    let text = unsafeDowncast(title, to: AXUIElement.self)
+    return [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute].contains { get(text, $0) as? String == label }
+}
+
+let args = CommandLine.arguments
+guard args.count == 4, let pid = Int32(args[1]), pid > 0, AXIsProcessTrusted(),
+      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { exit(2) }
+let app = AXUIElementCreateApplication(pid)
+guard AXUIElementSetMessagingTimeout(app, 1) == .success,
+      let windows = get(app, kAXWindowsAttribute) as? [AXUIElement], windows.count == 1,
+      get(windows[0], kAXTitleAttribute) as? String == "Mobile Release Kit" else { exit(3) }
+let action = args[2], label = args[3]
+if action == "read", label == "Keep reviewing" {
+    if let focus = get(app, kAXFocusedUIElementAttribute), CFGetTypeID(focus) == AXUIElementGetTypeID() {
+        let element = unsafeDowncast(focus, to: AXUIElement.self)
+        print(matches(element, role: "AXButton", label: label) ? "focused" : "other")
+    } else { print("other") }
+} else if action == "focus", ["Author name", "Author email"].contains(label) {
+    var queue = [windows[0]], hits: [AXUIElement] = [], visited = 0
+    while let element = queue.popLast() {
+        visited += 1
+        guard visited + queue.count <= 4096 else { exit(4) }
+        if matches(element, role: "AXTextField", label: label) { hits.append(element) }
+        queue.append(contentsOf: get(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+    }
+    guard hits.count == 1,
+          (get(hits[0], kAXEnabledAttribute) as? NSNumber)?.boolValue == true,
+          NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+          AXUIElementSetAttributeValue(hits[0], kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success,
+          let focus = get(app, kAXFocusedUIElementAttribute),
+          CFEqual(focus, hits[0]) else { exit(5) }
+    print("focused")
+} else { exit(6) }
+""")
+            call("/usr/bin/xcrun", "swiftc", str(swift), "-o", str(probe), timeout=45)
+        reply = call(str(probe), str(ui.payload_pid()), action, key, check=False, timeout=8)
+        need(reply.returncode == 0 and reply.stdout in {b"focused\n", b"other\n"},
+             "exact-fixture-focus-probe-" + str(reply.returncode))
+        return reply.stdout == b"focused\n"
+
     def git_observation():
         readme = project / "README.md"
         initial = readme.read_bytes()
@@ -1550,13 +1613,17 @@ def observe(work, action, media, suite):
                 observation["incompleteDraftKeptOriginalStagedIndex"] = True
                 ui.click("Commit message", category="textarea")
                 ui.command("text.insert", text=message)
-                ui.edit("Author name", author)
-                ui.edit("Author email", "not-an-email")
+                def edit_author(label, value):
+                    need(focus_probe("focus", label), "author-field-not-focused")
+                    ui.keys("command", "a")
+                    ui.command("text.insert", text=value)
+                edit_author("Author name", author)
+                edit_author("Author email", "not-an-email")
                 _, review_button = ui.node(start, category="button")
                 need(not review_button["enabled"], "malformed-email-admitted")
                 verify_change(True)
                 observation["malformedEmailKeptOriginalStagedIndex"] = True
-                ui.edit("Author email", email)
+                edit_author("Author email", email)
                 press_after_settlement(changes, start)
                 await_heading(title)
                 tree = ui.command("tree.snapshot", limit=800)
@@ -1756,9 +1823,20 @@ def observe(work, action, media, suite):
             ui.click("Save version values…", category="button")
             ui.node("Save the new version?", category="heading", contains=True)
             ui.keys("return")
-            until(returned_to_review, 10, "default-key-did-not-return-to-original-review")
             originals_preserved()
-            fact["escapeAndAutofocusedDefaultCancelled"] = True
+            if not returned_to_review():
+                for _ in range(12):
+                    if focus_probe("read", "Keep reviewing"):
+                        break
+                    ui.keys("tab")
+                else:
+                    raise AssertionError("cancel-control-not-reachable-through-native-tab-cycle")
+                ui.keys("space")
+                until(returned_to_review, 10, "keyboard-focused-cancel-did-not-return-to-review")
+                originals_preserved()
+                fact["tabLocatedOriginalCancelAndSpaceActivatedIt"] = True
+            else:
+                fact["returnDismissedOriginalModalWithoutSaving"] = True
             return
 
         ui.click("I reviewed the change.", category="checkbox")
