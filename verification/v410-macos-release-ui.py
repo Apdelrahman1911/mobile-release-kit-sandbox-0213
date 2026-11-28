@@ -197,6 +197,7 @@ class UI:
         self.count = 0
         self.project_name = None
         self.ownership_conflict = None
+        self.mac_path_scoping = False
 
     def command(self, name, **params):
         observations = {"tree.snapshot", "tree.diff", "element.find", "element.wait", "element.assert",
@@ -204,14 +205,19 @@ class UI:
         if self.ownership_conflict and name not in observations:
             raise Blocked(f"UI control is paused after {self.ownership_conflict}")
         self.count += 1
+        started = time.monotonic_ns()
         event = dict(sequence=self.count, timeNs=time.time_ns(), command=name, passed=False)
         if "selector" in params:
             event["selector"] = params["selector"]
         if name in ("element.click", "pointer.click", "pointer.scroll"):
-            event["target"] = {key: params[key] for key in ("id", "x", "y", "dy") if key in params}
+            event["target"] = {key: params[key] for key in ("id", "ref", "x", "y", "dy") if key in params}
         try:
-            result = self.client.command(name, params)
+            if name == "batch":
+                result = self.client.batch(params["steps"], policy="stop_on_error")
+            else:
+                result = self.client.command(name, params)
             event.update(passed=result["ok"], error=(result.get("error") or {}).get("code"))
+            event["responseBytes"] = len(json.dumps(result, ensure_ascii=False).encode())
             payload = result.get("result")
             if isinstance(payload, dict):
                 for key in ("settle", "diff"):
@@ -223,33 +229,59 @@ class UI:
             payload = getattr(error, "payload", None)
             if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
                 event["errorCode"] = payload["error"].get("code")
+            elif name == "batch" and isinstance(payload, dict):
+                failed = [step for step in payload.get("steps", []) if step.get("ok") is False]
+                if len(failed) == 1:
+                    event["errorCode"] = (failed[0].get("error") or {}).get("code")
             code = event.get("errorCode")
             if (event["httpStatus"], code) in {(423, "human_takeover_active"), (409, "device_in_use")}:
                 self.ownership_conflict = code
                 raise Blocked(f"UI control is paused after {code}") from None
             raise
         finally:
+            event["elapsedMs"] = round((time.monotonic_ns() - started) / 1_000_000, 2)
             with (self.evidence / "trace.jsonl").open("a", encoding="utf-8") as stream:
                 stream.write(json.dumps(event) + "\n")
         need(result["ok"], f"{name}-{event['error']}")
+        if name == "batch":
+            need(result["completed"] == len(params["steps"]), "ui-batch-incomplete")
+            return result["steps"]
         return result["result"]
 
-    @staticmethod
-    def selector(name, *, category=None, contains=False, enabled=False, region=None):
+    def selector(self, name, *, category=None, contains=False, enabled=False, region=None):
         selector = {"label_contains" if contains else "label": name}
         if category:
             selector["role"] = category
         if enabled:
             selector["enabled"] = True
         if region:
-            selector["within"] = {"label": region}
+            if not self.mac_path_scoping:
+                selector["within"] = {"label": region}
+            else:
+                # v4.1.0 MAC AX paths describe ancestry but its nodes omit parent_id.
+                # Keep proof of one original region when the documented within selector cannot bind it.
+                tree = self.command("tree.snapshot", format="full", limit=300)
+                groups = [row for row in tree["nodes"] if region in (row.get("name"), row.get("text"))]
+                need(len(groups) == 1, f"missing-or-ambiguous-region-{region}")
+                candidates = []
+                for row in tree["nodes"]:
+                    if not row["id"].startswith(groups[0]["id"] + "."):
+                        continue
+                    if category and row["role"] != category or enabled and not row["enabled"]:
+                        continue
+                    labels = (row.get("name", ""), row.get("text", ""))
+                    matched = any(name in label for label in labels) if contains else name in labels
+                    if matched:
+                        candidates.append(row)
+                need(len(candidates) == 1, f"missing-or-ambiguous-element-{name}")
+                selector = {"id": candidates[0]["id"]}
         return selector
 
     def original_node(self, name, found):
         nodes = found["nodes"]
         need(len(nodes) == 1, f"missing-or-ambiguous-element-{name}")
         node = nodes[0]
-        need(node["id"].startswith(f"mac:{self.payload_pid()}:0."), "original-focused-app-window-or-sheet")
+        need(node["id"].startswith(f"mac:{self.payload_pid()}:0"), "original-focused-app-window-or-sheet")
         return found["snapshot_id"], node
 
     def node(self, name, *, category=None, contains=False, enabled=False, actionable=False, region=None):
@@ -275,26 +307,35 @@ class UI:
         for attempt in range(2):
             compact = self.command("tree.snapshot", format="compact", scope_selector=selector,
                                    visible_only=True, limit=1200, ref_all=True, force_refresh=True)
-            matches = [node for node in compact["nodes"] if node.get("pinned_ref")]
+            matches = [row for row in compact["nodes"] if row.get("pinned_ref") and
+                       (name in row.get("label", "") if contains else row.get("label") == name)]
             if len(matches) != 1:
-                self.reveal(name, category=category, contains=contains, enabled=True, actionable=True, region=region)
-                compact = self.command("tree.snapshot", format="compact", scope_selector=selector,
+                _, target = self.reveal(name, category=category, contains=contains, enabled=True,
+                                        actionable=True, region=region)
+                compact = self.command("tree.snapshot", format="compact", scope_selector={"id": target["id"]},
                                        visible_only=True, limit=1200, ref_all=True, force_refresh=True)
-                matches = [node for node in compact["nodes"] if node.get("pinned_ref")]
+                matches = [row for row in compact["nodes"] if row["id"] == target["id"] and row.get("pinned_ref")]
             _, node = self.original_node(name, {**compact, "nodes": matches})
             try:
                 self.command("element.click", ref=node["pinned_ref"], settle="fast",
                              settle_timeout_ms=2000, return_diff=True)
                 return
             except Exception as error:
-                # A stale reference rejects the action before input is sent.
-                if attempt or (getattr(error, "status", None), getattr(error, "code", None)) != (409, "stale_snapshot"):
+                status = (getattr(error, "status", None), getattr(error, "code", None))
+                details = getattr(error, "details", None)
+                if attempt:
+                    raise
+                if status == (422, "element_not_actionable") and details and details.get("reason") == "offscreen":
+                    self.command("element.scroll_into_view", selector=selector, max_scrolls=12)
+                elif status != (409, "stale_snapshot"):
                     raise
 
-    def edit(self, name, text):
-        self.click(name, category="textfield", contains=True)
-        self.keys("command", "a")
-        self.command("text.insert", text=text)
+    def edit(self, name, text, *, region=None):
+        self.click(name, category="textfield", contains=True, region=region)
+        self.command("batch", steps=[
+            {"command": "keyboard.press", "params": {"keys": ["command", "a"]}},
+            {"command": "text.insert", "params": {"text": text}},
+        ])
 
     def keys(self, *keys):
         self.command("keyboard.press", keys=keys)
@@ -428,6 +469,35 @@ class UI:
         need(len(active) == 1, "exact-original-payload")
         return int(active[0])
 
+    def attach_original_window(self):
+        pid = self.payload_pid()
+
+        def window():
+            choices = [row for row in self.command("windows.list")["windows"]
+                       if row["process_id"] == pid and row["title"] == "Mobile Release Kit"]
+            need(len(choices) <= 1, "ambiguous-original-app-window")
+            return next(iter(choices), None)
+
+        original = until(window, 20, "the-installed-app-did-not-open-its-window")
+        self.command("windows.focus", id=original["id"])
+
+        def focused():
+            tree = self.command("tree.snapshot", format="full", limit=20)
+            nodes = tree["nodes"]
+            return tree if nodes and nodes[0]["id"] == f"mac:{pid}:0" and nodes[0]["role"] == "window" else None
+
+        tree = until(focused, 10, "the-original-app-window-did-not-receive-focus")
+        self.mac_path_scoping = not any(isinstance(node.get("parent_id"), str) for node in tree["nodes"][1:])
+        scope = {"label": "Overview", "role": "button"}
+        parents = self.command("element.find", selector={"label": "Workspace navigation"})["nodes"]
+        contents = self.command("element.find", selector=scope)["nodes"]
+        scoped = self.command("element.find", selector={**scope, "within": {"label": "Workspace navigation"}})["nodes"]
+        return {"focusedOriginalPayload": True, "nativeParentLinksAvailable": not self.mac_path_scoping,
+                "navigationRegions": len(parents), "directOverviewMatches": len(contents),
+                "scopedOverviewMatches": len(scoped),
+                "overviewUnderOriginalNavigation": any(
+                    child["id"].startswith(parent["id"] + ".") for child in contents for parent in parents)}
+
     def reopened_payload_pid(self, prior_pid):
         reply = call("/usr/bin/pgrep", "-f", PAYLOAD_PATTERN, check=False)
         need(reply.returncode in (0, 1), "reopened-payload-process-observation")
@@ -527,11 +597,12 @@ def observe(work, action, media, suite):
 
     def start_observation():
         results["commands"] = sorted(capabilities["commands"])
-        required = {"element.wait", "element.find", "element.scroll_into_view", "element.click",
+        required = {"element.wait", "element.find", "element.scroll_into_view", "element.click", "windows.focus",
                     "tree.snapshot", "tree.diff", "ui.settle", "screenshot.capture"}
         if not required <= set(capabilities["commands"]):
             raise Blocked("The live macOS driver did not advertise the required v4.1.0 capabilities")
         results["uiTestActionsRevision"] = UI_TEST_ACTION_REVISION
+        results["macosAccessibility"] = ui.attach_original_window()
         ui.local_network_decision(capabilities)
         ui.snapshot("first-window")
 

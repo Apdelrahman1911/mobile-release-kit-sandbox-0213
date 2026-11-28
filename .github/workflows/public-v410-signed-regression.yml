@@ -3,7 +3,7 @@ name: v4.1.0 signed Desktop acceptance
 on:
   push:
     branches: [verify/exact-0213-feature-coverage]
-    paths: ['.github/workflows/public-v410-signed-regression.yml']
+    paths: ['.github/workflows/public-v410-signed-regression.yml', 'verification/v410-macos-release-ui.py']
 
 permissions:
   contents: read
