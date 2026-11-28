@@ -52,6 +52,7 @@ SUITE_SCENARIOS = {
     "git-auth-boundaries": {"native-console-admission", "project-picker-and-saved-config", "github-malformed-repository-refusal"},
     "artifact-scope": {"native-console-admission", "project-picker-and-saved-config", "aab-readback-and-malformed-refusal"},
     "vault-backup": {"native-console-admission", "project-picker-and-saved-config", "vault-backup-restore-unassigned"},
+    "vault-restart": {"native-console-admission", "project-picker-and-saved-config", "vault-restart-reassess"},
     "vault-upgrade": {"native-console-admission", "project-picker-and-saved-config", "vault-predecessor-upgrade-reopen"},
     "vault-profile": {"native-console-admission", "project-picker-and-saved-config", "vault-profile-save-bind-unlock"},
     "reopen-projects": {"native-console-admission", "project-picker-and-saved-config", "version-cancel-save-quit-reopen",
@@ -187,8 +188,8 @@ def install(media, work, suite):
         proof = json.loads((work / "evidence/PREDECESSOR.json").read_bytes())
         need(proof["packageVersion"] == "0.2.12" and proof["sourceCommit"] ==
              "3aa536dfbb23f846377112a2e217f84dd44d83f5", "predecessor-fixture")
-    project = work / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup", "vault-upgrade"} else "MRK Verification Android")
-    if suite in {"vault-profile", "vault-backup", "vault-upgrade"}:
+    project = work / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart"} else "MRK Verification Android")
+    if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart"}:
         fixture = json.loads(Path("desktop/native/macos-normal-ui/MRKNormalAppUITests/Fixtures/normal-persistence-v1.json").read_bytes())
         for relative, encoded in fixture["files"].items():
             if relative.startswith("project/") or relative == "sources/synthetic.mobileprovision":
@@ -524,7 +525,7 @@ def observe(work, action, media, suite):
     connection, client = open_session(work, action)
     capabilities = json.loads(client.fetch("/v2/capabilities"))
     ui = UI(client, evidence, capabilities["screen"])
-    project = work / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup", "vault-upgrade"} else "MRK Verification Android")
+    project = work / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart"} else "MRK Verification Android")
     original = {path.relative_to(project): file_hash(path) for path in project.rglob("*")
                 if path.is_file() and ".git" not in path.relative_to(project).parts}
 
@@ -578,7 +579,7 @@ def observe(work, action, media, suite):
         ui.pick(project)
         ui.click("Project details & saved observations", contains=True)
         ui.node(str(project), category="statictext")
-        if suite in {"vault-profile", "vault-backup", "vault-upgrade"}:
+        if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart"}:
             # The real iOS identity is also shown in Apple setup. This is a
             # readback under the exact selected path, so identical labels are
             # allowed. No action targets either result.
@@ -590,7 +591,7 @@ def observe(work, action, media, suite):
         if check_version:
             ui.click("Edit version & build number")
             ui.click("Open saved version editor", category="button")
-            version = "Values: 1.2.3 · Build 7." if suite in {"vault-profile", "vault-backup", "vault-upgrade"} else "Values: 1.0.0 · Build 1."
+            version = "Values: 1.2.3 · Build 7." if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart"} else "Values: 1.0.0 · Build 1."
             ui.node(version, category="statictext", contains=True)
         need(all(file_hash(project / name) == digest for name, digest in original.items()), "project-originals")
 
@@ -820,7 +821,7 @@ def observe(work, action, media, suite):
         await_status("Encrypted vault · unlocked")
         initial = read_vault_state()
         facts["createdOwnedEmptyVault"] = True
-        with_profile = suite in {"vault-profile", "vault-backup", "vault-upgrade"}
+        with_profile = suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart"}
         def backup_round_trip(known):
             backup, code = work / "backup-destination", work / "code-destination"
             backup.mkdir(mode=0o700)
@@ -881,7 +882,7 @@ def observe(work, action, media, suite):
         await_status("Storage closed")
         need(read_vault_state(with_profile=with_profile) == initial, "lock-changed-vault-identity")
         facts["lockPreservedExactVault"] = True
-        if suite == "vault-upgrade":
+        if suite in {"vault-upgrade", "vault-restart"}:
             prior_pid = ui.payload_pid()
             ui.keys("command", "q")
             ui.node("Quit and discard unsaved drafts?", contains=True)
@@ -889,12 +890,13 @@ def observe(work, action, media, suite):
             until(lambda: call("/usr/bin/pgrep", "-f", PAYLOAD_PATTERN, check=False).returncode == 1,
                   22, "predecessor-not-quit")
             need(read_vault_state(with_profile=True) == initial, "predecessor-quit-changed-vault")
-            facts["predecessorNormalQuitRetainedRecord"] = True
+            facts["normalQuitRetainedRecord"] = True
             save()
-            install_current_media(media, work)
-            need(read_vault_state(with_profile=True) == initial, "update-changed-vault-ciphertext-or-file-identity")
-            facts["nativeUpdatePreservedOriginalVaultFiles"] = True
-            save()
+            if suite == "vault-upgrade":
+                install_current_media(media, work)
+                need(read_vault_state(with_profile=True) == initial, "update-changed-vault-ciphertext-or-file-identity")
+                facts["nativeUpdatePreservedOriginalVaultFiles"] = True
+                save()
             call("/usr/bin/open", "-a", str(APP))
             reopened_pid = until(lambda: ui.reopened_payload_pid(prior_pid), 18, "exact-updated-payload")
             previous = {str(path) for path in Path(os.environ["RUNNER_TEMP"]).glob("ui-session-*/connection.json")}
@@ -931,7 +933,7 @@ def observe(work, action, media, suite):
             ui.node("1", category="statictext", region="Private-input record revision")
             need(file_hash(profile_file) == source_hash, "original-profile-source-changed")
         facts["sameVaultReopenedAndUnlocked"] = True
-        if suite == "vault-upgrade":
+        if suite in {"vault-upgrade", "vault-restart"}:
             # Unlock must authenticate the existing encrypted record with
             # the preserved Keychain key. Inspect it without reassigning it.
             choose_option("Platform", "iOS", 1)
@@ -970,9 +972,9 @@ def observe(work, action, media, suite):
     def github_input_boundaries():
         ui.page("GitHub")
         # The tasks interface may default to a different tab.
-        _, tab = ui.node("Connect", category="tab")
+        _, tab = ui.node("Connect", category="radiobutton")
         if tab["bounds"]:
-            ui.click("Connect", category="tab")
+            ui.click("Connect", category="radiobutton")
         name = "Your app’s GitHub repository"
         ui.edit(name, "https://example.invalid/wrong/repository")
         ui.node("A malformed target cannot start a connection.", category="statictext", contains=True)
@@ -1026,6 +1028,22 @@ def observe(work, action, media, suite):
         _, review = ui.node("Review artifact inspection", category="button")
         need(not review["enabled"], "cancelled-artifact-picker-retained-inspection-input")
         facts["pickerCancelLeftNoInput"] = True
+        save()
+
+        def ready_to_choose():
+            rows = ui.command("tree.snapshot", limit=600)["nodes"]
+            buttons = [row for row in rows if row["visible"] and row["name"]=="Choose AAB" and row["role"]=="button"]
+            return len(buttons)==1 and buttons[0]["enabled"]
+
+        # Read the original operation through its supported UI. Do not
+        # synthesize cancellation settlement or start a second picker early.
+        ui.click("Check artifact status", category="button")
+        if not ready_to_choose():
+            ui.page("Signing & accounts")
+            ui.click("Check storage status", category="button")
+            ui.page("Build files")
+        until(ready_to_choose, 35, "artifact-cancel-original-asset-session-did-not-settle")
+        facts["reselectionAdmittedAfterOriginalStatus"] = True
         rows = inspect(work / "app-release.aab")
         need("Manifest metadata" in rows and "Saved application identity comparison" in rows
              and "Passed this check" in rows, "report-missing-independent-artifact-checks")
@@ -1634,6 +1652,7 @@ def observe(work, action, media, suite):
             "vault-profile": ("vault-profile-save-bind-unlock", vault_journey),
             "vault-backup": ("vault-backup-restore-unassigned", vault_journey),
             "vault-upgrade": ("vault-predecessor-upgrade-reopen", vault_journey),
+            "vault-restart": ("vault-restart-reassess", vault_journey),
             "artifact-scope": ("aab-readback-and-malformed-refusal", aab_readback),
             "installation-audit": ("installation-read-only-correspondence", installation_audit),
             "git-auth-boundaries": ("github-malformed-repository-refusal", github_input_boundaries),
@@ -1641,7 +1660,7 @@ def observe(work, action, media, suite):
         if suite in independent_journeys:
             name, journey = independent_journeys[suite]
             if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
-                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "vault-upgrade", "artifact-scope", "installation-audit", "git-auth-boundaries"})):
+                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "artifact-scope", "installation-audit", "git-auth-boundaries"})):
                     scenario(name, journey)
                 else:
                     scenarios[name] = dict(status="Blocked", reason="Fixture project selection failed")
