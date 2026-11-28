@@ -952,11 +952,20 @@ def observe(work, action, media, suite):
                     return False
                 original_headings = [row for row in rows if row["role"] == "heading"
                                      and row["id"].startswith(sections[0])]
+                # WebKit can flatten its bdi children. Check the same target
+                # separately in the exact original review's heading subtree.
+                target = {"create": created, "rename": renamed, "switch": alternate}[branch_case]
                 for item in original_headings:
                     descendants = [row["text"] or row["name"] for row in rows
                                    if row["role"] == "statictext" and row["id"].startswith(item["id"] + ".")]
-                    if heading in {item["text"], item["name"], " ".join(" ".join(descendants).split())}:
+                    variants = {item["text"], item["name"], " ".join(" ".join(descendants).split())}
+                    if heading in variants or any(target in value.split() for value in variants):
                         return True
+                if branch_case == "create":
+                    # The same target can be exposed as its own static node
+                    # if the panel transition flattens the heading children.
+                    return any(target in (row["text"], row["name"]) and row["id"].startswith(sections[0])
+                               for row in rows if row["role"] == "statictext")
                 return False
 
             try:
@@ -998,7 +1007,29 @@ def observe(work, action, media, suite):
             native_control("apply", review, action, "pressed")
             results["diagnosticStages"].append("git-original-confirmation-submitted")
             save()
-            wait_for_git_original(outcome, action_status, outcome=None)
+            try:
+                wait_for_git_original(outcome, action_status, outcome=None)
+                fact["nativeOriginalTerminalSeen"] = True
+            finally:
+                current_refs, current_files = refs(), file_map()
+                current_head = git("symbolic-ref", "HEAD")
+                fact["recordedOriginalAfterApply"] = {
+                    "headStayedMain": current_head == start_branch,
+                    "headMatchesTarget": current_head == branch_ref(alternate if branch_case == "switch" else renamed),
+                    "expectedCreateRef": current_refs == original_refs | {branch_ref(created): original_head},
+                    "expectedRenameRefs": current_refs == {branch_ref(renamed): original_head, branch_ref(alternate): target_head},
+                    "originalRefsPreserved": current_refs == original_refs,
+                    "allSourceFilesPreserved": current_files == original_files,
+                    "selectedReadmeMatchesTarget": readme.read_bytes() == alternate_bytes,
+                    "originalIndexPreserved": file_hash(index) == original_index,
+                    "workingTreeClean": git("status","--porcelain=v1") == b"",
+                }
+                rows = ui.command("tree.snapshot", limit=800)["nodes"]
+                wanted = {outcome, "Git action did not complete", "Git action needs attention",
+                          "Git recovery is needed", "Git action is still running", "Check action"}
+                values = {value for row in rows if row["visible"] for value in (row["text"], row["name"])}
+                fact["visibleOriginalAfterApply"] = sorted(wanted & values)
+                save()
 
         # The application retains the repository-local reflog identity.
         # Command-only -c identity on the fixture commit does not supply it.

@@ -212,7 +212,7 @@ jobs:
                 observerExit:$summary[0].observerExit,status:($summary[0].scenarios), failureCodes:$summary[0].failureCodes,
                 diagnosticStages:(.diagnosticStages//[]),
                 branchFacts:(.gitBranches//{}|{observedOriginalLocalBranchControls,twoOriginalLocalRefsObserved,
-                   createdExactBranchWithoutSwitching,renamedExactCurrentRefWithoutChangingFiles,switchedToExactOriginalTarget,nativeReviewStatusMarkers,exactReviewSectionObserved,originalBranchAction,nativeActionOutcomes,nativeControls,nativeRefusalReasons,refusalKeptOriginalRefsAndContents}),
+                   createdExactBranchWithoutSwitching,renamedExactCurrentRefWithoutChangingFiles,switchedToExactOriginalTarget,nativeReviewStatusMarkers,exactReviewSectionObserved,originalBranchAction,nativeActionOutcomes,nativeOriginalTerminalSeen,recordedOriginalAfterApply,visibleOriginalAfterApply,nativeControls,nativeRefusalReasons,refusalKeptOriginalRefsAndContents}),
                 initializationFacts:(.releaseInitialization//{}|{reviewCancellationKeptOriginalFiles,
                    exactConfigCallersMetadataAndIgnoreReadback,noOpKeepsAllFileIdentities,customizedCallerRefusedWithoutChanges, latestPlanMissingRelativePaths, latestPlanApplyDisabledBeforeConsent,
                    shortPinRefusedBeforeAnyWrite,invalidPinStatusMarkers,invalidPinOriginalFilesUnchangedAtTimeout})}
