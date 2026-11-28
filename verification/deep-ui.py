@@ -1,6 +1,7 @@
 """Exercise the installed release through a pinned ui-test-actions loopback session."""
 import argparse
 import base64
+import errno
 import hashlib
 import importlib.util
 import json
@@ -57,6 +58,7 @@ SUITE_SCENARIOS = {
     "vault-restart": {"native-console-admission", "project-picker-and-saved-config", "vault-restart-reassess"},
     "vault-upgrade": {"native-console-admission", "project-picker-and-saved-config", "vault-predecessor-upgrade-reopen"},
     "version-keyboard": {"native-console-admission", "project-picker-and-saved-config", "keyboard-cancel-version-confirmation"},
+    "version-storage": {"native-console-admission", "project-picker-and-saved-config", "isolated-apfs-enospc-write-preserves-source"},
     "version-permissions": {"native-console-admission", "project-picker-and-saved-config", "denied-version-write-preserves-source"},
     "version-kill": {"native-console-admission", "project-picker-and-saved-config", "interrupted-version-review-no-replay"},
     "vault-profile": {"native-console-admission", "project-picker-and-saved-config", "vault-profile-save-bind-unlock"},
@@ -193,7 +195,8 @@ def install(media, work, suite):
         proof = json.loads((work / "evidence/PREDECESSOR.json").read_bytes())
         need(proof["packageVersion"] == "0.2.12" and proof["sourceCommit"] ==
              "3aa536dfbb23f846377112a2e217f84dd44d83f5", "predecessor-fixture")
-    project = work / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"} else "MRK Verification Android")
+    project_parent = work / "fault-volume" if suite == "version-storage" else work
+    project = project_parent / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"} else "MRK Verification Android")
     if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"}:
         fixture = json.loads(Path("desktop/native/macos-normal-ui/MRKNormalAppUITests/Fixtures/normal-persistence-v1.json").read_bytes())
         for relative, encoded in fixture["files"].items():
@@ -203,6 +206,15 @@ def install(media, work, suite):
                 target.write_bytes(base64.b64decode(encoded, validate=True))
     else:
         shutil.copytree(FIXTURE, project)
+    if suite == "version-storage":
+        mount = project_parent
+        need(mount.is_mount() and mount.stat().st_dev != work.stat().st_dev and project.stat().st_dev == mount.stat().st_dev,
+             "only-disposable-mounted-project")
+        disk = plistlib.loads(call("/usr/sbin/diskutil", "info", "-plist", str(mount)).stdout)
+        need(disk.get("FilesystemType") == "apfs" and disk.get("MountPoint") == str(mount)
+             and 0 < disk.get("TotalSize", 0) <= 80 * 1024 * 1024, "only-small-disposable-apfs-volume")
+        (work / "evidence/APFS-FIXTURE.json").write_text(json.dumps(dict(size=disk["TotalSize"],format="apfs",
+            separateDevice=True, releaseInputFolder=project.name)) + "\n")
     if suite == "metadata":
         fixture = json.loads(Path("desktop/native/macos-normal-ui/MRKNormalAppUITests/Fixtures/normal-project-v1.json").read_bytes())
         (project / ".gitignore").write_bytes(base64.b64decode(fixture["stages"]["config"]["project/.gitignore"], validate=True))
@@ -530,7 +542,8 @@ def observe(work, action, media, suite):
     connection, client = open_session(work, action)
     capabilities = json.loads(client.fetch("/v2/capabilities"))
     ui = UI(client, evidence, capabilities["screen"])
-    project = work / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"} else "MRK Verification Android")
+    project_parent = work / "fault-volume" if suite == "version-storage" else work
+    project = project_parent / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"} else "MRK Verification Android")
     original = {path.relative_to(project): file_hash(path) for path in project.rglob("*")
                 if path.is_file() and ".git" not in path.relative_to(project).parts}
 
@@ -1750,6 +1763,49 @@ def observe(work, action, media, suite):
 
         ui.click("I reviewed the change.", category="checkbox")
         ui.node("Save version values", category="button", enabled=True)
+        if suite == "version-storage":
+            mounted = work / "fault-volume"
+            need(mounted.is_mount() and owner.stat().st_dev == mounted.stat().st_dev != work.stat().st_dev
+                 and owner.stat().st_uid == os.getuid() != 0, "only-isolated-apfs-fixture")
+            filler = mounted / "synthetic-capacity-fixture.bin"
+            failed = False
+            try:
+                with filler.open("xb", buffering=0) as output:
+                    # The backing image is capped at 64 MiB. An upper bound
+                    # independent of reported free space protects the runner.
+                    for size, max_writes in ((1024 * 1024, 80), (4096, 1024)):
+                        wrote_all = True
+                        for _ in range(max_writes):
+                            try:
+                                if output.write(os.urandom(size)) != size:
+                                    wrote_all = False
+                                    break
+                            except OSError as error:
+                                if error.errno != errno.ENOSPC:
+                                    raise
+                                wrote_all = False
+                                if size == 4096:
+                                    failed = True
+                                break
+                        need(not wrote_all, "apfs-fixture-never-reached-capacity")
+                need(failed, "apfs-fixture-did-not-return-enospc")
+                fact["isolatedVolumeReturnedENOSPC"] = True
+                save()
+                ui.click("Save version values", category="button")
+                needles = {"Version operation settled — no success assumed", "Version outcome or cleanup is unverified",
+                           "Submitted version values saved", "This review is no longer eligible."}
+                seen = until(lambda: {label for node in ui.command("tree.snapshot", limit=800)["nodes"] if node["visible"]
+                                      for label in (node["name"], node["text"]) if label in needles},
+                             55, "no-visible-result-from-original-no-space-save")
+                fact["observedOriginalOutcome"] = sorted(seen)
+                originals_preserved()
+                need(seen == {"Version operation settled — no success assumed"}, "no-proven-final-no-space-denial")
+            finally:
+                if filler.is_file() and not filler.is_symlink():
+                    filler.unlink()
+            need(os.statvfs(mounted).f_bavail > 0, "apfs-fixture-did-not-reclaim-capacity")
+            fact["reclaimedDisposableVolumeCapacity"] = True
+            return
         if suite == "version-permissions":
             mode = stat.S_IMODE(owned.st_mode)
             try:
@@ -1859,6 +1915,7 @@ def observe(work, action, media, suite):
             "vault-restart": ("vault-restart-reassess", vault_journey),
             "version-keyboard": ("keyboard-cancel-version-confirmation", version_fault_journey),
             "version-permissions": ("denied-version-write-preserves-source", version_fault_journey),
+            "version-storage": ("isolated-apfs-enospc-write-preserves-source", version_fault_journey),
             "version-kill": ("interrupted-version-review-no-replay", version_fault_journey),
             "artifact-scope": ("aab-readback-and-malformed-refusal", aab_readback),
             "installation-audit": ("installation-read-only-correspondence", installation_audit),
