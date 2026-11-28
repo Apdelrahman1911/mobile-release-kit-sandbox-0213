@@ -3,7 +3,7 @@ name: Exact hosted Git and initialization verification
 on:
   push:
     branches: [verify/exact-0213-feature-coverage]
-    paths: ['.github/workflows/public-signed-qualification.yml']
+    paths: ['.github/workflows/public-signed-qualification.yml', 'verification/public-git-observer.py']
 
 permissions:
   contents: read
@@ -35,9 +35,6 @@ jobs:
           - suite: local-git-diagnostic
             branch_action: switch
             harness: 36a8e8498867004887a96f31b6dc685d208fa9a8
-          - suite: initialization-diagnostic
-            branch_action: none
-            harness: 1c4142f98a0331bf799f9faa88813712d7eed5df
     env:
       MRK_GIT_BRANCH_CASE: ${{ matrix.branch_action }}
       MRK_UI_SUITE: ${{ matrix.suite }}

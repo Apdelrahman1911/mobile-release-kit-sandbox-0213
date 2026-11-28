@@ -906,8 +906,7 @@ def observe(work, action, media, suite):
                 ui.click("Check local Git access", category="button", region=read_status)
             runnable("Refresh changes", "Local Git changes")
             ui.click("Refresh changes", category="button", region="Local Git changes")
-            if not git_has("Read local branches", "button", group, enabled=True):
-                wait_for_git_original("Local Git read finished", read_status, read=True)
+            wait_for_git_original("Local Git read finished", read_status, read=True)
             runnable("Read local branches", group)
             ui.click("Read local branches", category="button")
             wait_for_git_original("Local Git read finished", read_status, read=True,
@@ -991,6 +990,10 @@ def observe(work, action, media, suite):
             save()
             wait_for_git_original(outcome, action_status, outcome=None)
 
+        # The application retains the repository-local reflog identity.
+        # Command-only -c identity on the fixture commit does not supply it.
+        git("config", "--local", "user.name", "Fixture")
+        git("config", "--local", "user.email", "fixture@example.invalid")
         original_head = git("rev-parse", "HEAD")
         git("switch", "-c", alternate)
         readme.write_bytes(alternate_bytes)
@@ -998,6 +1001,10 @@ def observe(work, action, media, suite):
         git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Alternate content fixture")
         target_head = git("rev-parse", "HEAD")
         git("switch", "main")
+        # Both branches contain this synthetic public file. Use the operation's
+        # supported changed-file mode inside the existing owner-only fixture.
+        readme.chmod(0o644)
+        need(readme.stat().st_mode & 0o777 == 0o644, "branch-synthetic-file-mode")
         need(git("status","--porcelain=v1")==b"" and main_bytes==readme.read_bytes() and original_head!=target_head,
              "branch-preconditions")
         original_files = file_map()
