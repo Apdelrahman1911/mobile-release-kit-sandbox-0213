@@ -1011,11 +1011,18 @@ def observe(work, action, media, suite):
         def select(label,value,moves):
             if ui.node(label,category="popupbutton",contains=True)[1]["text"]==value:
                 return
-            ui.click(label,category="popupbutton",contains=True)
-            ui.keys("home")
-            for _ in range(moves): ui.keys("down")
-            ui.keys("return")
-            until(lambda: ui.node(label,category="popupbutton",contains=True)[1]["text"]==value,7,"image-choice-"+label)
+            for index in (moves, moves - 1):
+                ui.click(label,category="popupbutton",contains=True)
+                ui.keys("home")
+                for _ in range(index):
+                    ui.keys("down")
+                ui.keys("return")
+                observed = ui.node(label,category="popupbutton",contains=True)[1]["text"]
+                facts.setdefault("originalPickerOptions", []).append({"field":label,"value":observed})
+                save()
+                if observed == value:
+                    return
+            raise AssertionError("exact-listing-image-choice-" + label)
 
         def labels():
             return {value for row in ui.command("tree.snapshot",limit=800)["nodes"] if row["visible"]
@@ -1040,7 +1047,7 @@ def observe(work, action, media, suite):
         facts["originalListingImagePanelExposed"] = True
         save()
         _, platform = ui.node("Listing platform",category="popupbutton",contains=True)
-        need(platform["enabled"] and platform["text"]=="Android","single-enabled-android-configuration")
+        need(platform["enabled"] and platform["text"]=="Android / Google Play","single-enabled-android-configuration")
         select("Listing language / locale","fr-FR",2)
         select("Image slot / Apple device size","Phone screenshots",4)
         choose()
@@ -1494,6 +1501,25 @@ def observe(work, action, media, suite):
 
         ui.page("Overview")
         ui.click("Edit version & build number",contains=True)
+        baseline_pid=ui.payload_pid()
+        start_log=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+        def heartbeat():
+            code, reply=command("status")
+            value=reply.get("response") or {}
+            return {"generalCliCode":code,"generalCliKind":value.get("kind"),
+                    "generalCliError":reply.get("error"),"sameService":reply.get("serviceInstance")==instance,
+                    "samePayload":ui.payload_pid()==baseline_pid}
+        def diagnostic():
+            # Retain only a fixed numeric observation for the test process.
+            # No credential or message text is captured.
+            event=call("/usr/bin/log","show","--start",start_log,"--style","ndjson",
+                "--predicate",f'processIdentifier == {baseline_pid} AND eventMessage CONTAINS[c] "terminate"',
+                timeout=18,check=False)
+            lines=[json.loads(line) for line in event.stdout.splitlines() if line.startswith(b"{")]
+            allowed={"com.apple.WebKit","com.apple.WebKit.Networking","com.apple.runningboard"}
+            return {"return":event.returncode,"events":len(lines),
+                    "subsystems":sorted({row.get("subsystem") for row in lines if row.get("subsystem") in allowed})}
+        facts["initialHeartbeat"]=heartbeat()
         _, reply=command("version-edit-prepare",project_id,instance,"--manual","1.4.9","29",
                          expected="version-edit-preparation")
         request=ident(reply["response"]["value"]["origin"]["requestId"])
@@ -1509,7 +1535,10 @@ def observe(work, action, media, suite):
                    "settlement":(row or {}).get("settlement"),"error":proof.get("error"),
                    "result":(row or {}).get("result")}
             history=facts.setdefault("prepareStatusTransitions",[])
-            if not history or history[-1]!=state:
+            if not history or any(history[-1].get(key)!=value for key,value in state.items()):
+                state.update(heartbeat())
+                if code==6:
+                    state["systemWindowProcessEvents"]=diagnostic()
                 history.append(state)
                 save()
                 ui.snapshot("original-cli-prepare-status-" + str(len(history)))
@@ -1522,7 +1551,14 @@ def observe(work, action, media, suite):
             # preparation is reissued when its outcome is unconfirmed.
             time.sleep(1)
             return None
-        reviewed=until(read_prepare,50,"cli-native-original-preparation")
+        try:
+            reviewed=until(read_prepare,50,"cli-native-original-preparation")
+        except AssertionError:
+            need(version_path.read_bytes()==old and all(file_hash(project / name)==digest for name,digest in original.items()),
+                 "uncertain-original-prepare-wrote-project")
+            facts["unconfirmedOriginalPrepareLeftProjectUnchanged"]=True
+            save()
+            raise
         preview=reviewed["review"]
         need(preview["name"]=="1.4.9" and preview["build"]=="29" and preview["source"]==VERSION_FILE.as_posix()
              and preview["beforeSha256"]==hashlib.sha256(old).hexdigest() and preview["afterSha256"]==hashlib.sha256(new).hexdigest()
