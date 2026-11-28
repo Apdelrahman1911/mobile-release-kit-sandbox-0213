@@ -54,6 +54,9 @@ SUITE_SCENARIOS = {
     "vault-backup": {"native-console-admission", "project-picker-and-saved-config", "vault-backup-restore-unassigned"},
     "vault-restart": {"native-console-admission", "project-picker-and-saved-config", "vault-restart-reassess"},
     "vault-upgrade": {"native-console-admission", "project-picker-and-saved-config", "vault-predecessor-upgrade-reopen"},
+    "version-keyboard": {"native-console-admission", "project-picker-and-saved-config", "keyboard-cancel-version-confirmation"},
+    "version-permissions": {"native-console-admission", "project-picker-and-saved-config", "denied-version-write-preserves-source"},
+    "version-kill": {"native-console-admission", "project-picker-and-saved-config", "interrupted-version-review-no-replay"},
     "vault-profile": {"native-console-admission", "project-picker-and-saved-config", "vault-profile-save-bind-unlock"},
     "reopen-projects": {"native-console-admission", "project-picker-and-saved-config", "version-cancel-save-quit-reopen",
                         "project-switch-and-cli-isolation"},
@@ -1622,6 +1625,128 @@ def observe(work, action, media, suite):
             need(readme.read_bytes() == initial + marker, "git-read-changed-the-synthetic-input")
             readme.write_bytes(initial)
 
+    def version_fault_journey():
+        nonlocal connection
+        target = project / VERSION_FILE
+        owner = target.parent
+        owned = owner.lstat()
+        need(owned.st_uid == os.getuid() != 0 and owner.is_relative_to(work)
+             and not owner.is_symlink(), "only-owned-disposable-fixture-directory")
+        expected = "Values: 1.0.0 · Build 1."
+        initial_files = {path.relative_to(project): (file_hash(path), path.stat().st_ino)
+                         for path in project.rglob("*") if path.is_file()
+                         and ".git" not in path.relative_to(project).parts}
+        need(set(initial_files) == set(original), "exact-original-project-inventory")
+        fact = results["versionFault"] = {"mode": suite}
+
+        def originals_preserved():
+            observed = {path.relative_to(project): (file_hash(path), path.stat().st_ino)
+                        for path in project.rglob("*") if path.is_file()
+                        and ".git" not in path.relative_to(project).parts}
+            need(observed == initial_files, "version-fault-changed-project-identity-or-bytes")
+            fact["originalFileInventoryDigestsAndInodesPreserved"] = True
+            save()
+
+        ui.node(expected, category="statictext", contains=True)
+        ui.edit("Marketing version", "1.1.5")
+        ui.edit("Build number", "7")
+        ui.click("Validate and review values", category="button")
+        ui.node("Edit only the two selected value spans", category="heading", contains=True)
+        ui.click("Save version values…", category="button")
+        ui.node("Save the new version?", category="heading", contains=True)
+        _, submit = ui.node("Save version values", category="button")
+        need(not submit["enabled"], "apply-active-without-approval")
+        fact["explicitReviewInitiallyRequired"] = True
+        if suite == "version-keyboard":
+            ui.keys("escape")
+            ui.command("element.wait", selector={"text": "Save the new version?", "role": "heading"},
+                       state="absent", timeout_ms=10000)
+            originals_preserved()
+            ui.click("Save version values…", category="button")
+            ui.node("Save the new version?", category="heading", contains=True)
+            ui.keys("return")
+            ui.command("element.wait", selector={"text": "Save the new version?", "role": "heading"},
+                       state="absent", timeout_ms=10000)
+            originals_preserved()
+            fact["escapeAndAutofocusedDefaultCancelled"] = True
+            return
+
+        ui.click("I reviewed the change.", category="checkbox")
+        ui.node("Save version values", category="button", enabled=True)
+        if suite == "version-permissions":
+            mode = stat.S_IMODE(owned.st_mode)
+            try:
+                owner.chmod(mode & ~0o222)
+                probe = owner / "mrk-permission-check-synthetic"
+                try:
+                    probe.touch(exist_ok=False)
+                except PermissionError:
+                    fact["osDeniedCreationInDirectory"] = True
+                else:
+                    probe.unlink()
+                    raise AssertionError("permission-fixture-does-not-deny")
+                ui.click("Save version values", category="button")
+                needles = {"Version operation settled — no success assumed", "Version outcome or cleanup is unverified",
+                           "Submitted version values saved", "This review is no longer eligible."}
+                status = until(lambda: {label for node in ui.command("tree.snapshot", limit=800)["nodes"] if node["visible"]
+                                        for label in (node["name"], node["text"]) if label in needles},
+                               55, "no-visible-result-from-original-denied-save")
+                fact["observedOriginalOutcome"] = sorted(status)
+                originals_preserved()
+                need(status == {"Version operation settled — no success assumed"}, "no-proven-final-denial")
+            finally:
+                owner.chmod(mode)
+            need(stat.S_IMODE(owner.stat().st_mode) == mode and os.access(owner, os.W_OK),
+                 "restored-only-disposable-fixture-directory")
+            fact["fixturePermissionsRestored"] = True
+            return
+
+        prior_pid = ui.payload_pid()
+        original_process = call("/bin/ps", "-p", str(prior_pid), "-o", "uid=", "-o", "command=").stdout
+        uid, executable = original_process.decode().strip().split(None, 1)
+        need(int(uid) == os.getuid() and re.search(PAYLOAD_PATTERN, executable) is not None,
+             "refuse-signal-to-nonfixture-process")
+        fact["killedExactPidBeforeSubmit"] = prior_pid
+        save()
+        call("/bin/kill", "-KILL", str(prior_pid))
+        until(lambda: call("/bin/ps", "-p", str(prior_pid), "-o", "pid=", check=False).returncode == 1,
+              15, "original-payload-did-not-exit")
+        originals_preserved()
+        call("/usr/bin/open", "-a", str(APP))
+        reopened_pid = until(lambda: ui.reopened_payload_pid(prior_pid), 18, "new-payload-did-not-launch")
+        previous = {str(path) for path in Path(os.environ["RUNNER_TEMP"]).glob("ui-session-*/connection.json")}
+        token = secrets.token_hex(32)
+        (work / "reopen-token").write_text(token + "\n")
+        request = work / "reopen-request.next"
+        request.write_text(hashlib.sha256(token.encode("ascii")).hexdigest() + "\n")
+        request.replace(work / "reopen-token-digest")
+        (connection.parent / "stop").touch()
+        connection, ui.client = open_session(work, action, previous=previous, token_name="reopen-token")
+        need(ui.payload_pid() == reopened_pid, "reopened-payload-identity-changed")
+        fact["reopenedExactCandidateNewPid"] = reopened_pid
+        ui.click("Overview", category="button")
+        empty = PAGE_HEADINGS["Overview"]
+        def reopened_overview():
+            allowed = {empty, project.name}
+            seen = {node["name"] for node in ui.command("tree.snapshot", limit=300)["nodes"]
+                    if node["role"] == "heading" and node["visible"] and node["name"] in allowed}
+            need(len(seen) <= 1, "ambiguous-restarted-overview")
+            return next(iter(seen)) if seen else None
+        if until(reopened_overview, 20, "no-reopened-overview") == empty:
+            ui.project_name = None
+            ui.pick(project)
+        else:
+            ui.project_name = project.name
+        ui.click("Edit version & build number")
+        ui.click("Open saved version editor", category="button")
+        ui.node(expected, category="statictext", contains=True)
+        nodes = ui.command("tree.snapshot", limit=800)["nodes"]
+        need(not any(node["visible"] and node["name"] in
+                     {"Save the new version?", "I reviewed the change.", "Save version values…", "Save version values"}
+                     for node in nodes), "stale-approval-or-draft-replayed")
+        originals_preserved()
+        fact["staleReviewAbsentOriginalValuesReadback"] = True
+
     def window_layouts():
         screen = json.loads(client.fetch("/v2/capabilities"))["screen"]
         # Leave room for the title bar position and the Dock's reserved area.
@@ -1653,6 +1778,9 @@ def observe(work, action, media, suite):
             "vault-backup": ("vault-backup-restore-unassigned", vault_journey),
             "vault-upgrade": ("vault-predecessor-upgrade-reopen", vault_journey),
             "vault-restart": ("vault-restart-reassess", vault_journey),
+            "version-keyboard": ("keyboard-cancel-version-confirmation", version_fault_journey),
+            "version-permissions": ("denied-version-write-preserves-source", version_fault_journey),
+            "version-kill": ("interrupted-version-review-no-replay", version_fault_journey),
             "artifact-scope": ("aab-readback-and-malformed-refusal", aab_readback),
             "installation-audit": ("installation-read-only-correspondence", installation_audit),
             "git-auth-boundaries": ("github-malformed-repository-refusal", github_input_boundaries),
