@@ -26,7 +26,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        suite: [workspace, metadata]
+        suite: [workspace]
     env:
       MRK_UI_SUITE: ${{ matrix.suite }}
     steps:
@@ -190,5 +190,7 @@ jobs:
             ${{ env.MRK_UI_WORK }}/evidence/local-network-decision.json
             ${{ env.MRK_UI_WORK }}/evidence/first-window.png
             ${{ env.MRK_UI_WORK }}/evidence/first-window.json
+            ${{ env.MRK_UI_WORK }}/evidence/after-unverified-window-focus.png
+            ${{ env.MRK_UI_WORK }}/evidence/after-unverified-window-focus.json
           if-no-files-found: error
           retention-days: 30

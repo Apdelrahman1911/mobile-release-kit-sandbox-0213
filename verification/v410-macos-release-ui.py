@@ -202,7 +202,7 @@ class UI:
         self.mac_path_scoping = False
 
     def command(self, name, **params):
-        observations = {"tree.snapshot", "tree.diff", "element.find", "element.wait", "element.assert",
+        observations = {"tree.snapshot", "tree.diff", "element.find", "element.wait", "element.assert", "takeover.status",
                         "windows.list", "ui.active_window", "ui.active_application", "screenshot.capture"}
         if self.ownership_conflict and name not in observations:
             raise Blocked(f"UI control is paused after {self.ownership_conflict}")
@@ -484,8 +484,7 @@ class UI:
             return next(iter(choices), None)
 
         original = until(window, 20, "the-installed-app-did-not-open-its-window")
-        self.command("windows.focus", id=original["id"])
-        focus_evidence = {"originalWindowLocated": True}
+        focus_evidence = {"originalWindowLocated": True, "focusMethod": "already-focused"}
         target = self.evidence / "macos-focus.json"
 
         def focused():
@@ -498,10 +497,34 @@ class UI:
                 rootRole=role if role in {"application", "window", "sheet", "dialog"} else "unrecognized",
                 observedAppWindowTitle=root.get("name") == "Mobile Release Kit",
             )
-            return tree if focus_evidence["observedOriginalPid"] and role == "window" else None
+            return tree if (focus_evidence["observedOriginalPid"] and role == "window" and
+                            focus_evidence["observedAppWindowTitle"]) else None
 
         try:
-            tree = until(focused, 10, "the-original-app-window-did-not-receive-focus")
+            tree = focused()
+            if tree is None:
+                focus_evidence["focusMethod"] = "windows.focus"
+                self.command("windows.focus", id=original["id"])
+                try:
+                    tree = until(focused, 5, "the-driver-did-not-focus-the-original-window")
+                except AssertionError as error:
+                    if str(error) != "the-driver-did-not-focus-the-original-window":
+                        raise
+                    focus_evidence["windowFocusSettled"] = False
+                    self.image("after-unverified-window-focus")
+                    # Use the OS's normal reopen event and retain the driver failure.
+                    # A different process or window cannot admit the journey.
+                    ownership = self.command("takeover.status")
+                    if ownership["human_takeover"] or ownership["lease"]:
+                        raise Blocked("The macOS console is reserved or under human control")
+                    focus_evidence["focusMethod"] = "launch-services-reopen"
+                    call("/usr/bin/open", "-a", str(APP), timeout=15)
+                    tree = until(focused, 10, "the-original-app-window-did-not-receive-focus")
+                    resumed = window()
+                    need(self.payload_pid() == pid and resumed and resumed["id"] == original["id"],
+                         "launch-services-did-not-retain-the-original-window")
+                else:
+                    focus_evidence["windowFocusSettled"] = True
         finally:
             target.write_text(json.dumps(focus_evidence, sort_keys=True) + "\n")
         self.mac_path_scoping = not any(isinstance(node.get("parent_id"), str) for node in tree["nodes"][1:])
