@@ -53,6 +53,7 @@ SUITE_SCENARIOS = {
     "release-initialization": {"native-console-admission", "project-picker-and-saved-config", "initialize-exact-release-files-cancel-repeat-and-refuse-conflict"},
     "cli-version": {"native-console-admission", "project-picker-and-saved-config", "cli-version-review-separate-consent-and-one-exact-save"},
     "memory-input": {"native-console-admission", "project-picker-and-saved-config", "secure-p12-envelope-input-session-only"},
+    "listing-images": {"native-console-admission", "project-picker-and-saved-config", "listing-native-image-cancel-and-exact-local-copy-fr"},
     "git-init": {"native-console-admission", "project-picker-and-saved-config", "never-adopt-existing-git-and-initialize-exact-empty-project"},
     "git-commit": {"native-console-admission", "project-picker-and-saved-config", "git-local-review-cancel-and-commit"},
     "git-index": {"native-console-admission", "project-picker-and-saved-config", "git-index-review-stage-unstage"},
@@ -286,7 +287,7 @@ class UI:
             nodes = found["nodes"]
         else:
             found = self.command("tree.snapshot", limit=300)
-            if (region in {"Local Git action status", "Review local Git change", "Set up local Git", "Review local Git initialization", "Project initialization", "Switch local branch", "Rename current local branch", "Local branches", "Local Git read status", "Local Git changes", "Review new local branch", "Review local branch rename", "Review local branch switch", "Explicit private-input review",
+            if (region in {"Local Git action status", "Review local Git change", "Set up local Git", "Review local Git initialization", "Project initialization", "Switch local branch", "Rename current local branch", "Local branches", "Local Git read status", "Localized screenshot and image import", "Original localized-image operation", "Fresh local action confirmation", "Local Git changes", "Review new local branch", "Review local branch rename", "Review local branch switch", "Explicit private-input review",
                            "Encrypted backup and restore", "GitHub connection and observations", "Inspect first, then review what can safely be recovered", "Inspect selected artifact bytes", "Artifact byte inspection result",
                            "Confirm selected artifact inspection"} or region.startswith("Private input · ")) and found["truncated"]:
                 found = self.command("tree.snapshot", limit=800)
@@ -992,6 +993,81 @@ def observe(work, action, media, suite):
             await_status("Not assigned to the current draft")
             need(read_vault_state(with_profile=True) == initial, "assessment-changed-original-encrypted-record")
             facts["originalRecordDecryptedForEnvelopeAssessmentAndKeptUnassigned"] = True
+
+    def listing_images():
+        facts=results["listingImages"]={}
+        fixture=json.loads(Path("desktop/native/macos-normal-ui/MRKNormalAppUITests/Fixtures/normal-project-v1.json").read_bytes())
+        images=work/"listing-image-sources"
+        images.mkdir(mode=0o700)
+        picture=images/"01.png"
+        picture.write_bytes(base64.b64decode(fixture["files"]["sources/01.png"],validate=True))
+        initial=file_hash(picture)
+        slot="Localized screenshot and image import"
+        original_operation="Original localized-image operation"
+        consent="Fresh local action confirmation"
+        panel="Choose up to 10 public PNG or JPEG listing images"
+        approved=project/"public/store/android/fr-FR/images/phoneScreenshots/01.png"
+        need(project.is_relative_to(work) and not approved.exists(),"disposable-listing-target-absent")
+
+        def select(label,value,moves):
+            if ui.node(label,category="popupbutton",region=slot)[1]["text"]==value:
+                return
+            ui.click(label,category="popupbutton",region=slot)
+            ui.keys("home")
+            for _ in range(moves): ui.keys("down")
+            ui.keys("return")
+            until(lambda: ui.node(label,category="popupbutton",region=slot)[1]["text"]==value,7,"image-choice-"+label)
+
+        def labels():
+            return {value for row in ui.command("tree.snapshot",limit=800)["nodes"] if row["visible"]
+                    for value in (row["name"],row["text"])}
+
+        def await_label(label):
+            until(lambda: label in labels(),48,"listing-image-stage-"+label)
+
+        def unchanged():
+            need(not os.path.lexists(approved) and all(file_hash(project / path)==digest for path,digest in original.items()),
+                 "image-cancel-review-wrote-public-inputs")
+
+        def choose():
+            label="Choose image files…"
+            until(lambda: ui.node(label,category="button",region=slot)[1]["enabled"],20,"image-picker-not-admitted")
+            ui.click(label,category="button",region=slot)
+            ui.node(panel,contains=True)
+
+        ui.page("Store listing")
+        select("Listing platform","Android",0)
+        select("Listing language / locale","fr-FR",2)
+        select("Image slot / Apple device size","Phone screenshots",4)
+        choose()
+        ui.click("Cancel",category="button")
+        await_label("Image selection cancelled")
+        unchanged()
+        facts["nativePickerCancelledWithoutWriting"] = True
+        save()
+        choose()
+        ui.choose_path(picture,panel)
+        await_label("Check images and choose exact replacements")
+        until(lambda: ui.node("Review exact copy choices",category="button",region=original_operation)[1]["enabled"],
+              30,"original-image-copy-review-control-not-ready")
+        approved_relative=approved.relative_to(project).as_posix()
+        facts["exactDestinationObserved"] = approved_relative in labels()
+        need(facts["exactDestinationObserved"] and "Final lexical Store input order" in labels(),"exact-image-preview-roster")
+        unchanged()
+        ui.click("Review exact copy choices",category="button",region=original_operation)
+        await_label("Review the exact local image action")
+        _, apply=ui.node("Confirm local image copy",category="button",region=consent)
+        need(not apply["enabled"],"image-copy-available-before-consent")
+        unchanged()
+        ui.click("I reviewed every destination, replacement and final order.",category="checkbox",contains=True,region=consent)
+        ui.click("Confirm local image copy",category="button",region=consent)
+        await_label("Reviewed public images copied locally")
+        actual={p.relative_to(project) for p in project.rglob("*") if p.is_file() and ".git" not in p.parts}
+        need(actual==set(original)|{approved.relative_to(project)} and file_hash(approved)==file_hash(picture)==initial
+             and all(file_hash(project/path)==digest for path,digest in original.items()),
+             "published-image-bytes-or-locale-custody")
+        facts["copiedExactBytesOnlyToReviewedFrenchLocale"] = True
+        facts["sourceSha256"]=initial
 
     def memory_only_input():
         nonlocal connection
@@ -2891,6 +2967,7 @@ print("original-native-close-sent")
             "release-initialization": ("initialize-exact-release-files-cancel-repeat-and-refuse-conflict", release_initialization),
             "cli-version": ("cli-version-review-separate-consent-and-one-exact-save", cli_version_journey),
             "memory-input": ("secure-p12-envelope-input-session-only", memory_only_input),
+            "listing-images": ("listing-native-image-cancel-and-exact-local-copy-fr", listing_images),
             "git-init": ("never-adopt-existing-git-and-initialize-exact-empty-project", git_initialize),
             "git-stale-stage": ("refuse-changed-reviewed-file-preserve-existing-index", git_observation),
             "vault-restart-stable": ("vault-restart-reassess", vault_journey),
@@ -2914,7 +2991,7 @@ print("original-native-close-sent")
         if suite in independent_journeys:
             name, journey = independent_journeys[suite]
             if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
-                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable", "artifact-scope", "installation-audit", "git-auth-boundaries", "git-auth-invalid", "release-initialization","cli-version","memory-input"})):
+                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable", "artifact-scope", "installation-audit", "git-auth-boundaries", "git-auth-invalid", "release-initialization","cli-version","memory-input","listing-images"})):
                     scenario(name, journey)
                 else:
                     scenarios[name] = dict(status="Blocked", reason="Fixture project selection failed")
