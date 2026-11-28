@@ -1565,6 +1565,7 @@ if action == "read", label == "Keep reviewing" {
         from mobile_release.config_payloads import prepare_edit_ignore
 
         ui.page("Overview")
+        ui.click("Advanced: prepare release files together",category="disclosuretriangle")
         zone = "Project initialization"
         repo = "Apdelrahman1911/mobile-release-kit"
         pin = "7e2b0eaa4e320f72a82468c84d4c61e322dbe7fc"
@@ -1703,7 +1704,7 @@ if action == "read", label == "Keep reviewing" {
                 return True
             if any(git_has(label, "heading", status) for label in refused):
                 raise AssertionError("original-git-operation-refused-" + title)
-            if time.monotonic() >= next_check and git_has(check, "button", status, enabled=True):
+            if not read and time.monotonic() >= next_check and git_has(check, "button", status, enabled=True):
                 ui.click(check, category="button", region=status)
                 next_check = time.monotonic() + 4
             return False
@@ -1750,7 +1751,7 @@ if action == "read", label == "Keep reviewing" {
             runnable("Read local branches", group)
             ui.click("Read local branches", category="button", region=group)
             wait_for_git_original("Local Git read finished", read_status, read=True,
-                                  outcome=lambda: git_has(branch_name, "statictext", group))
+                                  outcome=lambda: bool(git_nodes(group, branch_name, "statictext")))
             runnable("Check local Git actions", action_status)
             ui.click("Check local Git actions", category="button", region=action_status)
 
@@ -2662,7 +2663,7 @@ if action == "read", label == "Keep reviewing" {
         if suite in independent_journeys:
             name, journey = independent_journeys[suite]
             if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
-                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable", "artifact-scope", "installation-audit", "git-auth-boundaries", "git-auth-invalid"})):
+                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable", "artifact-scope", "installation-audit", "git-auth-boundaries", "git-auth-invalid", "release-initialization"})):
                     scenario(name, journey)
                 else:
                     scenarios[name] = dict(status="Blocked", reason="Fixture project selection failed")
