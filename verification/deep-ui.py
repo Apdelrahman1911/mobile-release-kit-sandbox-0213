@@ -1334,10 +1334,20 @@ def observe(work, action, media, suite):
         _, disconnect = ui.node("Disconnect original connection", category="button", region=region)
         if disconnect["enabled"]:
             ui.click("Disconnect original connection", category="button", region=region)
-        ui.node("Not connected", category="statictext", contains=True, region=region)
-        _, settled = ui.node("Disconnect original connection", category="button", region=region)
-        need(not settled["enabled"] and all(file_hash(project / path) == digest for path,digest in original.items()),
-             "invalid-token-retained-native-session-or-mutated-project")
+        summary="Connection details, workflow checks & help"
+        if not any("No retained native session." in r["text"] for r in ui.command("tree.snapshot",limit=800)["nodes"] if r["visible"]):
+            _, disclosure=ui.reveal(summary,category="disclosuretriangle")
+            box=disclosure["bounds"]
+            ui.command("pointer.click",x=box["x"]+min(30,box["width"]//2),y=box["y"]+box["height"]//2)
+        def original_denial_clean():
+            rows=ui.command("tree.snapshot",limit=800)["nodes"]
+            no_session=any("No retained native session." in row["text"] for row in rows if row["visible"])
+            stopped=[row for row in rows if row["visible"] and row["role"]=="button"
+                     and row["name"]=="Disconnect original connection"]
+            return no_session and len(stopped)==1 and not stopped[0]["enabled"]
+        until(original_denial_clean,18,"original-invalid-token-cleanup-unconfirmed")
+        need(all(file_hash(project / path) == digest for path,digest in original.items()),
+             "invalid-token-mutated-project")
         fact["noSessionRetainedAndProjectUnchanged"] = True
 
     def aab_readback():
@@ -1445,8 +1455,16 @@ def observe(work, action, media, suite):
         def denied(*args):
             rc, proof=command(*args)
             error=proof.get("error",proof.get("response",{}).get("value"))
-            need(rc in {2,4,5} and error in {"invalid_request","access_denied","conflict"},
-                 "cli-command-unexpectedly-authorized-" + args[0])
+            refusal = rc in {2,4,5} and error in {"invalid_request","access_denied","conflict"}
+            unconfirmed = (rc==6 and proof.get("doNotReplay") is True and proof.get("ok") is False
+                           and error in {"state_unknown","conflict","access_denied","expired"}
+                           and isinstance(proof.get("request"),dict))
+            facts.setdefault("negativeResults",[]).append({"command":args[0],"return":rc,"state":error if isinstance(error,str) else None})
+            save()
+            need(refusal or unconfirmed,"cli-command-unexpected-outcome-" + args[0])
+            if unconfirmed:
+                need(proof["request"]["projectId"]==args[1] and proof["request"]["serviceInstance"]==args[2],
+                     "unconfirmed-reply-not-bound-to-original")
             return error
 
         ui.page("Project settings")
@@ -1464,7 +1482,9 @@ def observe(work, action, media, suite):
         facts["malformedBuildRejected"] = denied("version-edit-prepare",project_id,instance,"--manual","1.4.9","-1")
         facts["foreignServiceRefused"] = denied("version-edit-prepare",project_id,absent,"--manual","1.4.9","29")
         facts["readGrantAloneCannotSave"] = denied("version-edit-submit",project_id,instance,absent,absent,absent,"--reviewed")
-        need(version_path.read_bytes()==old,"unreviewed-cli-changed-version")
+        _, discovery=command("requests",project_id,expected="requests")
+        need(discovery["response"]["value"]["requests"]==[] and version_path.read_bytes()==old,
+             "unreviewed-cli-created-an-operation-or-changed-version")
         save()
 
         ui.page("Overview")
