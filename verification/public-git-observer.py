@@ -925,7 +925,8 @@ def observe(work, action, media, suite):
                           timeout=32).stdout.decode("ascii").strip()
             need(notice in {"admission", "window", "group", "control", "unknown-enabled", "enabled-before-consent",
                             "disabled-before-consent", "disabled", "not-unchecked", "refused", "pressed",
-                            "checked", "not-checked"}, "unknown-git-native-control")
+                            "checked", "not-checked", "pointer-geometry", "pointer-hit", "clicked-exact"},
+                 "unknown-git-native-control")
             fact.setdefault("nativeControls", {})[operation] = notice
             save()
             need(notice == expected, "git-native-" + operation + "-did-not-confirm")
@@ -1004,7 +1005,10 @@ def observe(work, action, media, suite):
             save()
             native_control("proof", review, action, "disabled-before-consent")
             native_control("consent", review, consent, "checked")
-            native_control("apply", review, action, "pressed")
+            # Bring the button into the actual WebKit viewport. The native
+            # helper verifies the element under the click before sending it.
+            ui.reveal(action, category="button", region=review, enabled=True)
+            native_control("apply", review, action, "clicked-exact")
             results["diagnosticStages"].append("git-original-confirmation-submitted")
             save()
             try:

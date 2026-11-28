@@ -51,6 +51,31 @@ func invoke() -> String {
     if action == "proof" { return enabled ? "enabled-before-consent" : "disabled-before-consent" }
     guard enabled, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return "disabled" }
     if checkbox, (attribute(control, kAXValueAttribute) as? NSNumber)?.intValue != 0 { return "not-unchecked" }
+    if action == "apply" {
+        guard let rawPosition = attribute(control, kAXPositionAttribute), CFGetTypeID(rawPosition) == AXValueGetTypeID(),
+              let rawSize = attribute(control, kAXSizeAttribute), CFGetTypeID(rawSize) == AXValueGetTypeID()
+        else { return "pointer-geometry" }
+        var position = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(unsafeDowncast(rawPosition, to: AXValue.self), .cgPoint, &position),
+              AXValueGetValue(unsafeDowncast(rawSize, to: AXValue.self), .cgSize, &size),
+              position.x.isFinite && position.y.isFinite && size.width.isFinite && size.height.isFinite,
+              size.width > 5 && size.height > 5 else { return "pointer-geometry" }
+        let point = CGPoint(x: position.x + size.width / 2, y: position.y + size.height / 2)
+        var target: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &target) == .success,
+              let target, let original = nodes(control, limit: 15),
+              original.contains(where: { CFEqual($0, target) }),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return "pointer-hit" }
+        guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
+                                 mouseCursorPosition: point, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
+                               mouseCursorPosition: point, mouseButton: .left)
+        else { return "pointer-geometry" }
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+        return "clicked-exact"
+    }
     guard AXUIElementPerformAction(control, kAXPressAction as CFString) == .success else { return "refused" }
     if !checkbox { return "pressed" }
     for _ in 0..<20 {
