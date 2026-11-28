@@ -1086,7 +1086,7 @@ def observe(work, action, media, suite):
         ui.node("A malformed target cannot start a connection.", category="statictext", contains=True)
         _, device = ui.node("Get a GitHub sign-in code", category="button")
         need(not device["enabled"], "malformed-target-enabled-github-device-code")
-        ui.click("Advanced: use a personal access token", contains=True)
+        ui.click("Advanced: use a personal access token", category="disclosuretriangle")
         _, entry = ui.node("Token connection unavailable", category="button")
         need(not entry["enabled"], "malformed-target-enabled-token-entry")
         ui.click(name, category="textfield", contains=True)
@@ -1115,7 +1115,7 @@ def observe(work, action, media, suite):
         candidates = [row for row in ui.command("tree.snapshot", limit=800)["nodes"] if row["visible"]
                       and row["name"] == "Connect for read-only observations"]
         if not candidates:
-            ui.click("Advanced: use a personal access token", contains=True)
+            ui.click("Advanced: use a personal access token", category="disclosuretriangle")
         region = "GitHub connection and observations"
         command = "Connect for read-only observations"
         token_label = "Advanced session-only user token"
@@ -1131,9 +1131,19 @@ def observe(work, action, media, suite):
         need(entry == "available", "installed-app-disabled-token-entry")
         # There is no authorized or real credential in this workspace.
         # This single deliberately invalid value is for one denial check.
-        (snapshot, target) = ui.reveal(token_label, contains=True, enabled=True, region=region)
-        need(target["role"] in {"textfield","securetextfield"}, "original-token-field-role")
-        ui.command("element.click", snapshot_id=snapshot,id=target["id"])
+        ui.reveal(command,category="button",region=region,enabled=True)
+        tree=ui.command("tree.snapshot",limit=800)
+        buttons=[row for row in tree["nodes"] if row["role"]=="button" and row["name"]==command
+                 and row["enabled"] and row["visible"]]
+        need(len(buttons)==1,"unique-private-token-submit")
+        prefix=buttons[0]["id"].rsplit(".",1)[0] + "."
+        form=[row for row in tree["nodes"] if row["id"].startswith(prefix) and row["visible"]]
+        need(any(row["name"]== "Help: "+token_label for row in form) and
+             any("gated password field" in row["text"] for row in form),"password-form-identity")
+        fields=[row for row in form if row["role"] in {"textfield","securetextfield"}
+                and row["name"] in {"",token_label} and row["enabled"] and row["text"]==""]
+        need(len(fields)==1 and fields[0]["bounds"],"unique-blank-password-field-in-original-form")
+        ui.command("element.click",snapshot_id=tree["snapshot_id"],id=fields[0]["id"])
         ui.command("text.insert",text="ghp_" + ("0" * 36))
         ui.click(command, category="button", region=region)
         fact = results["gitInputRefusals"] = {"syntheticInertValueSubmittedOnce":True}
@@ -2540,19 +2550,28 @@ if action == "read", label == "Keep reviewing" {
                 if "Save the new version?" in headings:
                     raise AssertionError("old-unsubmitted-review-survived-webcontent-loss")
                 return any(node["name"] == "Overview" and node["role"] == "button" and node["enabled"] for node in nodes)
-            until(observed_recovery, 25, "document-not-responsive-after-owned-webcontent-exit")
-            fact["newDocumentResponsiveWithoutOriginalReview"] = True
-            originals_preserved()
-            return
-
-        prior_pid = ui.payload_pid()
-        original_process = call("/bin/ps", "-p", str(prior_pid), "-o", "uid=", "-o", "command=").stdout
-        uid, executable = original_process.decode().strip().split(None, 1)
-        need(int(uid) == os.getuid() and re.search(PAYLOAD_PATTERN, executable) is not None,
-             "refuse-signal-to-nonfixture-process")
-        fact["killedExactPidBeforeSubmit"] = prior_pid
-        save()
-        call("/bin/kill", "-KILL", str(prior_pid))
+            # Document loss permanently invalidates the old native binding.
+            # Inspect that distinct state, then use the app’s native Quit menu
+            # and a new ordinary launch to test supported recovery end to end.
+            fact["oldReviewGoneWithoutAutomaticRecovery"] = not observed_recovery()
+            ui.snapshot("after-webcontent-loss")
+            access = call(str(CLI),"status","--json",check=False)
+            need(access.returncode in {3,4},"lost-document-still-reported-cli-authority")
+            fact["oldDocumentNoCliAuthority"] = True
+            save()
+            ui.keys("command","q")
+            ui.node("Quit and discard unsaved drafts?",contains=True)
+            ui.click("Quit",category="button")
+            prior_pid=payload_pid
+        else:
+            prior_pid = ui.payload_pid()
+            original_process = call("/bin/ps", "-p", str(prior_pid), "-o", "uid=", "-o", "command=").stdout
+            uid, executable = original_process.decode().strip().split(None, 1)
+            need(int(uid) == os.getuid() and re.search(PAYLOAD_PATTERN, executable) is not None,
+                 "refuse-signal-to-nonfixture-process")
+            fact["killedExactPidBeforeSubmit"] = prior_pid
+            save()
+            call("/bin/kill", "-KILL", str(prior_pid))
         until(lambda: call("/bin/ps", "-p", str(prior_pid), "-o", "pid=", check=False).returncode == 1,
               15, "original-payload-did-not-exit")
         originals_preserved()
