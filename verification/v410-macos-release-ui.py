@@ -98,7 +98,8 @@ def verify_observation(work, media, suite):
                    scenarios=statuses, extraScenarioCount=len(scenarios.keys() - expected_scenarios),
                    suite=suite,
                    resultSha256=file_hash(result_path) if result_path.is_file() else None,
-                   sourceCommit=result.get("sourceCommit"), harnessCommit=os.environ["GITHUB_SHA"])
+                   sourceCommit=result.get("sourceCommit"), harnessCommit=os.environ["GITHUB_SHA"],
+                   uiTestActionsRevision=result.get("uiTestActionsRevision"))
     trace = evidence / "trace.jsonl"
     summary["traceSha256"] = file_hash(trace) if trace.is_file() else None
     payload = json.dumps(summary, sort_keys=True)
@@ -112,6 +113,7 @@ def verify_observation(work, media, suite):
                     removeSha256=manifest["packages"]["Remove.pkg"]["sha256"])
     need(all(result.get(key) == value for key, value in expected.items()), "observation-release-identity")
     need(result.get("suite") == suite, "observation-suite-identity")
+    need(result.get("uiTestActionsRevision") == UI_TEST_ACTION_REVISION, "observation-driver-identity")
     need(status == "0", "observer-exit-status")
     need(scenarios.keys() == expected_scenarios, "observation-scenario-roster")
     need(all(state == "Passed" for state in statuses.values()), "observation-scenario-failure")
@@ -209,6 +211,8 @@ class UI:
         event = dict(sequence=self.count, timeNs=time.time_ns(), command=name, passed=False)
         if "selector" in params:
             event["selector"] = params["selector"]
+        if name == "tree.snapshot":
+            event["format"] = params.get("format", "full")
         if name in ("element.click", "pointer.click", "pointer.scroll"):
             event["target"] = {key: params[key] for key in ("id", "ref", "x", "y", "dy") if key in params}
         try:
@@ -258,8 +262,7 @@ class UI:
             if not self.mac_path_scoping:
                 selector["within"] = {"label": region}
             else:
-                # v4.1.0 MAC AX paths describe ancestry but its nodes omit parent_id.
-                # Keep proof of one original region when the documented within selector cannot bind it.
+                # UI Test Actions #4. macOS paths describe ancestry while parent_id is absent.
                 tree = self.command("tree.snapshot", format="full", limit=300)
                 groups = [row for row in tree["nodes"] if region in (row.get("name"), row.get("text"))]
                 need(len(groups) == 1, f"missing-or-ambiguous-region-{region}")
@@ -274,14 +277,15 @@ class UI:
                     if matched:
                         candidates.append(row)
                 need(len(candidates) == 1, f"missing-or-ambiguous-element-{name}")
-                selector = {"id": candidates[0]["id"]}
+                selector["id"] = candidates[0]["id"]
         return selector
 
     def original_node(self, name, found):
         nodes = found["nodes"]
         need(len(nodes) == 1, f"missing-or-ambiguous-element-{name}")
         node = nodes[0]
-        need(node["id"].startswith(f"mac:{self.payload_pid()}:0"), "original-focused-app-window-or-sheet")
+        root = f"mac:{self.payload_pid()}:0"
+        need(node["id"] == root or node["id"].startswith(root + "."), "original-focused-app-window-or-sheet")
         return found["snapshot_id"], node
 
     def node(self, name, *, category=None, contains=False, enabled=False, actionable=False, region=None):
@@ -303,18 +307,19 @@ class UI:
         return self.original_node(name, found)
 
     def click(self, name, *, category=None, contains=False, region=None):
-        selector = self.selector(name, category=category, contains=contains, enabled=True, region=region)
         for attempt in range(2):
-            compact = self.command("tree.snapshot", format="compact", scope_selector=selector,
+            _, target = self.reveal(name, category=category, contains=contains, enabled=True,
+                                    actionable=True, region=region)
+            selector = self.selector(name, category=category, contains=contains, enabled=True)
+            # UI Test Actions #5. A missing scope may return the whole tree.
+            compact = self.command("tree.snapshot", format="compact", scope_selector={**selector, "id": target["id"]},
                                    visible_only=True, limit=1200, ref_all=True, force_refresh=True)
-            matches = [row for row in compact["nodes"] if row.get("pinned_ref") and
-                       (name in row.get("label", "") if contains else row.get("label") == name)]
-            if len(matches) != 1:
-                _, target = self.reveal(name, category=category, contains=contains, enabled=True,
-                                        actionable=True, region=region)
-                compact = self.command("tree.snapshot", format="compact", scope_selector={"id": target["id"]},
-                                       visible_only=True, limit=1200, ref_all=True, force_refresh=True)
-                matches = [row for row in compact["nodes"] if row["id"] == target["id"] and row.get("pinned_ref")]
+            matches = []
+            for row in compact["nodes"]:
+                label = row.get("label", "")
+                matched = name in label if contains else name == label
+                if row["id"] == target["id"] and row.get("pinned_ref") and matched:
+                    matches.append(row)
             _, node = self.original_node(name, {**compact, "nodes": matches})
             try:
                 self.command("element.click", ref=node["pinned_ref"], settle="fast",
@@ -326,7 +331,7 @@ class UI:
                 if attempt:
                     raise
                 if status == (422, "element_not_actionable") and details and details.get("reason") == "offscreen":
-                    self.command("element.scroll_into_view", selector=selector, max_scrolls=12)
+                    self.command("element.scroll_into_view", selector={**selector, "id": target["id"]}, max_scrolls=12)
                 elif status != (409, "stale_snapshot"):
                     raise
 
@@ -480,13 +485,25 @@ class UI:
 
         original = until(window, 20, "the-installed-app-did-not-open-its-window")
         self.command("windows.focus", id=original["id"])
+        focus_evidence = {"originalWindowLocated": True}
+        target = self.evidence / "macos-focus.json"
 
         def focused():
             tree = self.command("tree.snapshot", format="full", limit=20)
             nodes = tree["nodes"]
-            return tree if nodes and nodes[0]["id"] == f"mac:{pid}:0" and nodes[0]["role"] == "window" else None
+            root = nodes[0] if nodes else {}
+            role = root.get("role")
+            focus_evidence.update(
+                observedOriginalPid=root.get("id") == f"mac:{pid}:0",
+                rootRole=role if role in {"application", "window", "sheet", "dialog"} else "unrecognized",
+                observedAppWindowTitle=root.get("name") == "Mobile Release Kit",
+            )
+            return tree if focus_evidence["observedOriginalPid"] and role == "window" else None
 
-        tree = until(focused, 10, "the-original-app-window-did-not-receive-focus")
+        try:
+            tree = until(focused, 10, "the-original-app-window-did-not-receive-focus")
+        finally:
+            target.write_text(json.dumps(focus_evidence, sort_keys=True) + "\n")
         self.mac_path_scoping = not any(isinstance(node.get("parent_id"), str) for node in tree["nodes"][1:])
         scope = {"label": "Overview", "role": "button"}
         parents = self.command("element.find", selector={"label": "Workspace navigation"})["nodes"]
@@ -602,8 +619,8 @@ def observe(work, action, media, suite):
         if not required <= set(capabilities["commands"]):
             raise Blocked("The live macOS driver did not advertise the required v4.1.0 capabilities")
         results["uiTestActionsRevision"] = UI_TEST_ACTION_REVISION
-        results["macosAccessibility"] = ui.attach_original_window()
         ui.local_network_decision(capabilities)
+        results["macosAccessibility"] = ui.attach_original_window()
         ui.snapshot("first-window")
 
     def startup():
@@ -625,7 +642,7 @@ def observe(work, action, media, suite):
         ui.node(str(project), category="statictext")
         ui.node("org.mrk.fixture", contains=True)
         if check_version:
-            ui.click("Edit version & build number")
+            ui.click("Edit version & build number", category="disclosuretriangle")
             ui.click("Open saved version editor", category="button")
             ui.node("Values: 1.0.0 · Build 1.", category="statictext", contains=True)
         need(all(file_hash(project / name) == digest for name, digest in original.items()), "project-originals")
@@ -862,7 +879,7 @@ def observe(work, action, media, suite):
             buttons = [node for node in tree["nodes"] if node["role"] == "button" and
                        node["name"] == "Open saved version editor" and node["visible"]]
             if not buttons:
-                ui.click("Edit version & build number")
+                ui.click("Edit version & build number", category="disclosuretriangle")
             ui.click("Open saved version editor", category="button")
             ui.node(expected, category="statictext", contains=True)
 
@@ -972,7 +989,7 @@ def observe(work, action, media, suite):
         if until(reopened_overview, end - time.monotonic(), "reopened-overview-not-rendered") == empty:
             ui.project_name = None
             ui.pick(project)
-        ui.click("Edit version & build number")
+        ui.click("Edit version & build number", category="disclosuretriangle")
         editor = "Open saved version editor"
         pending = "An original saved-file check is still pending. Wait for it to settle before starting another task."
         recovery = "A saved-file check needs attention"

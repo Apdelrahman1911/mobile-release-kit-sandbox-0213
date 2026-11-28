@@ -186,5 +186,9 @@ jobs:
             ${{ env.MRK_UI_WORK }}/evidence/RESULT.json
             ${{ env.MRK_UI_WORK }}/evidence/SCENARIO-SUMMARY.json
             ${{ env.MRK_UI_WORK }}/evidence/INSTALLED.json
+            ${{ env.MRK_UI_WORK }}/evidence/macos-focus.json
+            ${{ env.MRK_UI_WORK }}/evidence/local-network-decision.json
+            ${{ env.MRK_UI_WORK }}/evidence/first-window.png
+            ${{ env.MRK_UI_WORK }}/evidence/first-window.json
           if-no-files-found: error
           retention-days: 30
