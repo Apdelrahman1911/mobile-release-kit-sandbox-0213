@@ -1116,7 +1116,10 @@ def observe(work, action, media, suite):
         candidates = [row for row in ui.command("tree.snapshot", limit=800)["nodes"] if row["visible"]
                       and row["name"] == "Connect for read-only observations"]
         if not candidates:
-            ui.click("Advanced: use a personal access token", category="disclosuretriangle")
+            _, summary = ui.reveal("Advanced: use a personal access token",category="disclosuretriangle")
+            box=summary["bounds"]
+            need(box["width"]>=48 and box["height"]>=12,"password-disclosure-in-original-window")
+            ui.command("pointer.click",x=box["x"]+min(30,box["width"]//2),y=box["y"]+box["height"]//2)
         region = "GitHub connection and observations"
         command = "Connect for read-only observations"
         token_label = "Advanced session-only user token"
@@ -2669,9 +2672,53 @@ if action == "read", label == "Keep reviewing" {
             need(access.returncode in {3,4},"lost-document-still-reported-cli-authority")
             fact["oldDocumentNoCliAuthority"] = True
             save()
-            ui.keys("command","q")
-            ui.node("Quit and discard unsaved drafts?",contains=True)
-            ui.click("Quit",category="button")
+            close_source=work / "original-window-close.swift"
+            close_source.write_text('''
+import AppKit
+import ApplicationServices
+import Foundation
+guard CommandLine.arguments.count == 2,
+      let pid = Int32(CommandLine.arguments[1]), pid > 1,
+      AXIsProcessTrusted(),
+      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+else { exit(2) }
+let app = AXUIElementCreateApplication(pid)
+var windowValue: AnyObject?
+guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &windowValue) == .success,
+      let windowValue, CFGetTypeID(windowValue) == AXUIElementGetTypeID()
+else { exit(3) }
+let window = unsafeBitCast(windowValue, to: AXUIElement.self)
+var title: AnyObject?
+var controlValue: AnyObject?
+guard AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title) == .success,
+      title as? String == "Mobile Release Kit",
+      AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &controlValue) == .success,
+      let controlValue, CFGetTypeID(controlValue) == AXUIElementGetTypeID()
+else { exit(4) }
+let control = unsafeBitCast(controlValue, to: AXUIElement.self)
+guard AXUIElementPerformAction(control, kAXPressAction as CFString) == .success else { exit(5) }
+print("original-native-close-sent")
+''')
+            result=call("/usr/bin/xcrun","swift",str(close_source),str(payload_pid),timeout=30,check=False)
+            fact["nativeWindowCloseStatus"]=result.returncode
+            need(result.returncode==0 and result.stdout==b"original-native-close-sent\n",
+                 "original-native-window-close-not-sent")
+            save()
+            try:
+                ui.node("Quit and discard unsaved drafts?",contains=True)
+            except Exception as error:
+                if getattr(error,"status",None)!=408:
+                    raise
+                fact["nativeConfirmationAbsentAfterWindowClose"] = True
+                originals_preserved()
+                # Pre-submit only, so this forced recovery cannot be mistaken
+                # for settlement of an accepted write or original native Quit.
+                need(ui.payload_pid()==payload_pid,"old-payload-changed-before-recovery")
+                call("/bin/kill","-KILL",str(payload_pid))
+            else:
+                ui.click("Quit",category="button")
+                fact["nativeConfirmationAcceptedAfterWindowClose"] = True
+                save()
             prior_pid=payload_pid
         else:
             prior_pid = ui.payload_pid()
