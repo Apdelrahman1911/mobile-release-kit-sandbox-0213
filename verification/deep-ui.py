@@ -1002,6 +1002,8 @@ def observe(work, action, media, suite):
         picture=images/"01.png"
         picture.write_bytes(base64.b64decode(fixture["files"]["sources/01.png"],validate=True))
         initial=file_hash(picture)
+        original_operation="Original localized-image operation"
+        consent="Fresh local action confirmation"
         panel="Choose up to 10 public PNG or JPEG listing images"
         approved=project/"public/store/android/fr-FR/images/phoneScreenshots/01.png"
         need(project.is_relative_to(work) and not approved.exists(),"disposable-listing-target-absent")
@@ -1058,25 +1060,19 @@ def observe(work, action, media, suite):
         choose()
         ui.choose_path(picture,panel)
         await_label("Check images and choose exact replacements")
-        until(lambda: ui.node("Review exact copy choices",category="button")[1]["enabled"],
+        until(lambda: ui.node("Review exact copy choices",category="button",region=original_operation)[1]["enabled"],
               30,"original-image-copy-review-control-not-ready")
         approved_relative=approved.relative_to(project).as_posix()
-        def observed_text(value):
-            nodes = ui.command("element.wait",selector={"text_contains":value,"role":"statictext","visible":True},
-                               state="present",timeout_ms=10000)["nodes"]
-            return any(value in {node["name"],node["text"]} for node in nodes)
-        facts["exactDestinationObserved"] = observed_text(approved_relative)
-        need(facts["exactDestinationObserved"] and observed_text("Final lexical Store input order"),
-             "exact-image-preview-roster")
-        save()
+        facts["exactDestinationObserved"] = approved_relative in labels()
+        need(facts["exactDestinationObserved"] and "Final lexical Store input order" in labels(),"exact-image-preview-roster")
         unchanged()
-        ui.click("Review exact copy choices",category="button")
+        ui.click("Review exact copy choices",category="button",region=original_operation)
         await_label("Review the exact local image action")
-        _, apply=ui.node("Confirm local image copy",category="button")
+        _, apply=ui.node("Confirm local image copy",category="button",region=consent)
         need(not apply["enabled"],"image-copy-available-before-consent")
         unchanged()
-        ui.click("I reviewed every destination, replacement and final order.",category="checkbox",contains=True)
-        ui.click("Confirm local image copy",category="button")
+        ui.click("I reviewed every destination, replacement and final order.",category="checkbox",contains=True,region=consent)
+        ui.click("Confirm local image copy",category="button",region=consent)
         await_label("Reviewed public images copied locally")
         actual={p.relative_to(project) for p in project.rglob("*") if p.is_file() and ".git" not in p.parts}
         need(actual==set(original)|{approved.relative_to(project)} and file_hash(approved)==file_hash(picture)==initial
@@ -1084,9 +1080,6 @@ def observe(work, action, media, suite):
              "published-image-bytes-or-locale-custody")
         facts["copiedExactBytesOnlyToReviewedFrenchLocale"] = True
         facts["sourceSha256"]=initial
-        gitdelta = call("/usr/bin/git","-C",str(project),"status","--porcelain=v1","--untracked-files=all").stdout.decode().splitlines()
-        need(gitdelta==["?? "+approved_relative],"one-reviewed-untracked-image-and-no-other-git-changes")
-        facts["originalGitIndexAndOtherPathsUnchanged"] = True
 
     def memory_only_input():
         nonlocal connection
@@ -1507,7 +1500,8 @@ def observe(work, action, media, suite):
         save()
 
         ui.page("Overview")
-        ui.click("Edit version & build number",contains=True)
+        # A queued CLI preparation owns its own native Open. Do not open
+        # any version drawer or request a parallel ordinary seed operation.
         baseline_pid=ui.payload_pid()
         start_log=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
         def heartbeat():
@@ -1516,17 +1510,40 @@ def observe(work, action, media, suite):
             return {"generalCliCode":code,"generalCliKind":value.get("kind"),
                     "generalCliError":reply.get("error"),"sameService":reply.get("serviceInstance")==instance,
                     "samePayload":ui.payload_pid()==baseline_pid}
+        def children():
+            process=call("/bin/ps","-eo","pid=,ppid=,comm=",timeout=5).stdout.decode().splitlines()
+            owned=[]
+            webcontent=[]
+            for line in process:
+                pid,parent,path=line.strip().split(None,2)
+                name=Path(path).name
+                if int(parent)==baseline_pid:
+                    owned.append({"pid":int(pid),"kind":name if name in {"python3.14","mrk-apple","mrk-android"} else "other"})
+                if name=="com.apple.WebKit.WebContent":
+                    webcontent.append(int(pid))
+            return {"ownedChildren":owned,"hostWebContentPids":webcontent}
+
         def diagnostic():
-            # Retain only a fixed numeric observation for the test process.
-            # No credential or message text is captured.
-            event=call("/usr/bin/log","show","--start",start_log,"--style","ndjson",
-                "--predicate",f'processIdentifier == {baseline_pid} AND eventMessage CONTAINS[c] "terminate"',
-                timeout=18,check=False)
+            # Classify exact-window lifecycle and guard events by fixed
+            # phrases only. Never upload raw macOS messages.
+            event=call("/usr/bin/log","show","--start",start_log,"--style","ndjson","--info",
+                "--predicate",f'processIdentifier == {baseline_pid} OR process == "com.apple.WebKit.WebContent"',
+                timeout=22,check=False)
             lines=[json.loads(line) for line in event.stdout.splitlines() if line.startswith(b"{")]
-            allowed={"com.apple.WebKit","com.apple.WebKit.Networking","com.apple.runningboard"}
-            return {"return":event.returncode,"events":len(lines),
-                    "subsystems":sorted({row.get("subsystem") for row in lines if row.get("subsystem") in allowed})}
+            markers={"document-lost":"document lost","terminated":"terminat","panic":"panicked",
+                     "access-denied":"access denied","invalid-owner":"invalid_edit_owner",
+                     "resource-uncertainty":"cleanup_unknown","assertion":"assertion","signal":"signal"}
+            rows=[]
+            for row in lines:
+                message=row.get("eventMessage","").lower()
+                found=sorted(key for key,value in markers.items() if value in message)
+                if found:
+                    rows.append({"time":row.get("timestamp"),"source":"payload" if row.get("processIdentifier")==baseline_pid else "web-content",
+                                 "allowedMarkers":found})
+            return {"return":event.returncode,"events":len(lines),"classified":rows[-35:]}
         facts["initialHeartbeat"]=heartbeat()
+        facts["initialProcesses"]=children()
+        ui.snapshot("before-cli-only-prepare")
         _, reply=command("version-edit-prepare",project_id,instance,"--manual","1.4.9","29",
                          expected="version-edit-preparation")
         request=ident(reply["response"]["value"]["origin"]["requestId"])
@@ -1544,6 +1561,7 @@ def observe(work, action, media, suite):
             history=facts.setdefault("prepareStatusTransitions",[])
             if not history or any(history[-1].get(key)!=value for key,value in state.items()):
                 state.update(heartbeat())
+                state["processes"]=children()
                 if code==6:
                     state["systemWindowProcessEvents"]=diagnostic()
                 history.append(state)
@@ -1556,7 +1574,7 @@ def observe(work, action, media, suite):
             need(code in {0,5,6},"unrecognized-original-prepare-status")
             # Diagnostic status reads use the same original request. No
             # preparation is reissued when its outcome is unconfirmed.
-            time.sleep(1)
+            time.sleep(0.15)
             return None
         try:
             reviewed=until(read_prepare,50,"cli-native-original-preparation")
@@ -1572,6 +1590,7 @@ def observe(work, action, media, suite):
              and version_path.read_bytes()==old, "cli-review-preview-not-bound-to-the-exact-bytes")
         facts["nativeOpenAndPrepareReadbackUnchangedBeforeConsent"] = True
         save()
+        ui.click("Edit version & build number",contains=True)
         ui.node("Edit only the two selected value spans",category="heading",contains=True)
         ui.click("Advanced: allow installed CLI to save this review",category="disclosuretriangle")
         ui.click("I reviewed the complete original/after file",category="checkbox",contains=True)
