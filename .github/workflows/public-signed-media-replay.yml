@@ -1,0 +1,79 @@
+name: Exact signed replacement media refusals
+
+on:
+  push:
+    branches: [verify/exact-0213-feature-coverage]
+    paths: ['.github/workflows/public-signed-media-replay.yml', 'verification/approved-media-replay.py']
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+
+jobs:
+  media-refusals:
+    if: >-
+      github.repository == 'Apdelrahman1911/mobile-release-kit-sandbox-0213' &&
+      github.event.repository.private == false
+    runs-on: macos-26
+    timeout-minutes: 24
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        test: [refusals, before-publication, after-receipt]
+    steps:
+      - name: Require a fresh public Apple Silicon host
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_KIND" == github-hosted && "$RUNNER_ARCH" == ARM64 && "$(sw_vers -productVersion)" == 26.* ]]
+          [[ ! -e "/Applications/Mobile Release Kit.app" && ! -e "/Library/Application Support/MobileReleaseKit" ]]
+          [[ ! -e "$HOME/Library/Application Support/dev.mobile-release-kit.desktop" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: sandbox
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: 40cb526bab5fa275cf1cfa87240af809ec421e7c
+          path: product
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: 46172133517
+          github-token: ${{ github.token }}
+          name: macos-release-frozen-40cb526bab5fa275cf1cfa87240af809ec421e7c-46172133517-1
+          path: ${{ runner.temp }}/signed-media
+      - name: Require all four protected-source attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          media="$RUNNER_TEMP/signed-media"
+          python3 -I -B product/desktop/tools/macos_release_media.py verify "$media"             --source 40cb526bab5fa275cf1cfa87240af809ec421e7c --tree daa61b81d28558607705bcac1cc85196bae3cff3             --build-run 46160214009 --carrier-run 46172133517
+          for file in "$media"/*; do
+            gh attestation verify "$file" --repo Apdelrahman1911/mobile-release-kit               --source-ref refs/heads/main --source-digest 40cb526bab5fa275cf1cfa87240af809ec421e7c               --deny-self-hosted-runners               --signer-workflow Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-macos-installed.yml
+          done
+      - name: Run designated exact installer acceptance scenario
+        env:
+          MRK_INSTALLER_TEST: ${{ matrix.test }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export MRK_REFUSAL_WORK
+          MRK_REFUSAL_WORK="$(mktemp -d "$RUNNER_TEMP/mrk-media-refusal.XXXXXXXX")"
+          printf 'MRK_REFUSAL_WORK=%s\n' "$MRK_REFUSAL_WORK" >> "$GITHUB_ENV"
+          cd product
+          python3 -I -B ../sandbox/verification/approved-media-replay.py "$RUNNER_TEMP/signed-media"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() && env.MRK_REFUSAL_WORK != '' }}
+        with:
+          name: signed-media-${{ matrix.test }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_REFUSAL_WORK }}/RESULT.json
+          retention-days: 7
