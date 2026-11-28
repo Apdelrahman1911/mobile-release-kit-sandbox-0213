@@ -1,4 +1,4 @@
-name: Private hosted native GitHub input verifier
+name: Exact signed 0.2.13 control and settlement coverage
 on:
   push:
     branches: [verify/exact-0213-feature-coverage]
@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        suite: [git-auth-invalid]
+        suite: [listing-images]
     env:
       MRK_UI_SUITE: ${{ matrix.suite }}
       RELEASE_SOURCE: 7e2b0eaa4e320f72a82468c84d4c61e322dbe7fc
@@ -218,6 +218,25 @@ jobs:
           token-sha256: ${{ steps.observer.outputs.token-digest }}
           duration-minutes: '21'
           startup-timeout-seconds: '180'
+      - name: Admit the single fresh driver for the reopened signed app
+        id: reopen
+        if: ${{ !cancelled() && steps.observer.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          request="$MRK_UI_WORK/reopen-token-digest"
+          if [[ -f "$request" ]]; then
+            IFS= read -r digest < "$request"
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            printf 'token-digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: ui-test-actions/ui-test-actions@0c818c5d72e8c30c59bd1287c330a40392bf8e89 # v3.0.1
+        if: ${{ !cancelled() && steps.reopen.outputs.token-digest != '' }}
+        with:
+          target: macos
+          transport: local
+          token-sha256: ${{ steps.reopen.outputs.token-digest }}
+          duration-minutes: '5'
+          startup-timeout-seconds: '180'
       - name: Require the original UI observer result
         if: ${{ !cancelled() && steps.observer.outcome == 'success' }}
         run: |
@@ -227,204 +246,21 @@ jobs:
             sleep 1
           done
           python3 -I -B desktop/tools/macos_release_ui.py require "$RUNNER_TEMP/signed-ui-media" "$MRK_UI_WORK" --suite "$MRK_UI_SUITE"
-      - name: Require driver shutdown before the native GitHub probe
-        run: |
-          set -euo pipefail
-          umask 077
-          ulimit -c 0
-          python3 -I -B - <<'PYTHON'
-          import json, os, socket, time
-          from pathlib import Path
-          work = Path(os.environ['MRK_UI_WORK'])
-          record = json.loads((work / 'PAT-INPUT-READY.json').read_text())
-          assert set(record)=={'pid','loopbackPort'} and type(record['pid']) is int and record['pid']>1
-          assert type(record['loopbackPort']) is int and 1<=record['loopbackPort']<=65535
-          for _ in range(25):
-              with socket.socket() as stream:
-                  stream.settimeout(0.5)
-                  if stream.connect_ex(('127.0.0.1',record['loopbackPort']))!=0:
-                      break
-              time.sleep(0.5)
-          else:
-              raise SystemExit('original ui observer still accepting connections')
-          assert os.environ.get('GITHUB_ACTIONS')=='true' and os.getuid()!=0
-          PYTHON
-          [[ "$(cat "$MRK_UI_WORK/observer-status")" == 0 ]]
-          cat > "$MRK_UI_WORK/native-pat.swift" <<'SWIFT'
-          // First-party GitHub sandbox credential observation. No screenshot, recorder,
-          // accessibility value capture from the input field, clipboard, or command echo.
-          import AppKit
-          import ApplicationServices
-          import CoreGraphics
-          import Foundation
-          
-          func die(_ reason: String) -> Never {
-              FileHandle.standardError.write(Data(("MRK_SANDBOX_PAT_STEP " + reason + "\n").utf8))
-              exit(1)
-          }
-          
-          func attr(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
-              var data: CFTypeRef?
-              return AXUIElementCopyAttributeValue(element, key as CFString, &data) == .success ? data : nil
-          }
-          
-          func text(_ element: AXUIElement) -> [String] {
-              let role = attr(element, kAXRoleAttribute) as? String
-              var keys = [kAXTitleAttribute, kAXDescriptionAttribute]
-              if role == kAXStaticTextRole { keys.append(kAXValueAttribute) }
-              return keys.compactMap { attr(element, $0) as? String }
-          }
-          
-          func element(_ value: CFTypeRef?) -> AXUIElement? {
-              guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-              return unsafeDowncast(value, to: AXUIElement.self)
-          }
-          
-          let args = CommandLine.arguments
-          guard args.count == 3, let pid = Int32(args[1]), pid > 0,
-                ["canary", "real"].contains(args[2]), AXIsProcessTrusted() else { die("host-accessibility") }
-          let app = AXUIElementCreateApplication(pid)
-          let repository = "Apdelrahman1911/mobile-release-kit-sandbox-0213"
-          let repositoryID = "1474053971"
-          guard AXUIElementSetMessagingTimeout(app, 1) == .success else { die("host-accessibility-timeout") }
-          
-          func window() -> AXUIElement {
-              guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                    let windows = attr(app, kAXWindowsAttribute) as? [AXUIElement], windows.count == 1,
-                    attr(windows[0], kAXTitleAttribute) as? String == "Mobile Release Kit"
-              else { die("trusted-original-window-lost") }
-              return windows[0]
-          }
-          
-          func nodes(_ root: AXUIElement) -> [AXUIElement] {
-              var pending = [root], result: [AXUIElement] = []
-              while let next = pending.popLast() {
-                  result.append(next)
-                  pending.append(contentsOf: attr(next, kAXChildrenAttribute) as? [AXUIElement] ?? [])
-                  guard result.count + pending.count <= 4096 else { die("bounded-ax-roster") }
-              }
-              return result
-          }
-          
-          func one(_ name: String, role: String) -> AXUIElement? {
-              let hits = nodes(window()).filter {
-                  attr($0, kAXRoleAttribute) as? String == role && text($0).contains(name)
-              }
-              guard hits.count <= 1 else { die("ambiguous-original-control") }
-              return hits.first
-          }
-          
-          func press(_ name: String, role: String = kAXButtonRole) {
-              guard let control = one(name, role: role),
-                    (attr(control, kAXEnabledAttribute) as? NSNumber)?.boolValue == true,
-                    NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                    AXUIElementPerformAction(control, kAXPressAction as CFString) == .success
-              else { die("original-action-unavailable") }
-          }
-          
-          func waitFor(_ stage: String, _ observe: () -> Bool) {
-              let deadline = ProcessInfo.processInfo.systemUptime + 45
-              while ProcessInfo.processInfo.systemUptime < deadline {
-                  if observe() { return }
-                  Thread.sleep(forTimeInterval: 0.25)
-              }
-              die(stage)
-          }
-          
-          func labels() -> Set<String> {
-              return Set(nodes(window()).flatMap(text))
-          }
-          
-          func safeFocus() -> Bool {
-              guard let focused = element(attr(app, kAXFocusedUIElementAttribute)),
-                    let parent = element(attr(focused, kAXParentAttribute)),
-                    attr(focused, kAXRoleAttribute) as? String == kAXTextFieldRole,
-                    attr(focused, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole,
-                    (attr(focused, kAXEnabledAttribute) as? NSNumber)?.boolValue == true,
-                    nodes(parent).contains(where: { text($0).contains("Connect for read-only observations") }),
-                    NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
-              else { return false }
-              return true
-          }
-          
-          _ = window()
-          guard safeFocus() else { die("original-secure-field-not-focused") }
-          let real = args[2] == "real"
-          let accepted = "Connected for read-only checks"
-          let rejected = "Authentication was refused. Retire the original request before explicitly authenticating again."
-          guard !labels().contains(accepted) else { die("unexpected-initial-connection") }
-          
-          func submit() {
-              var raw = FileHandle.standardInput.readData(ofLength: 4097)
-              defer { raw.resetBytes(in: 0..<raw.count) }
-              guard (20...4096).contains(raw.count), raw.allSatisfy({
-                  ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 95
-              }) else { die("credential-format") }
-              var keys = raw.map(UInt16.init)
-              defer { keys.withUnsafeMutableBufferPointer { $0.initialize(repeating: 0) } }
-              guard safeFocus(),
-                    let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
-                    let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false)
-              else { die("credential-hand-off-refused") }
-              keys.withUnsafeBufferPointer {
-                  down.keyboardSetUnicodeString(stringLength: $0.count, unicodeString: $0.baseAddress!)
-                  up.keyboardSetUnicodeString(stringLength: $0.count, unicodeString: $0.baseAddress!)
-              }
-              down.postToPid(pid)
-              up.postToPid(pid)
-              Thread.sleep(forTimeInterval: 0.2)
-              guard safeFocus() else { die("original-secure-focus-changed") }
-              press("Connect for read-only observations")
-          }
-          submit()
-          
-          if real {
-              waitFor("exact-read-only-session-unconfirmed") { labels().contains(accepted) }
-          } else {
-              waitFor("invalid-canary-refusal-unconfirmed") {
-                  let visible = labels()
-                  guard !visible.contains(accepted) else { die("synthetic-token-must-be-denied") }
-                  return visible.contains(where: { $0.contains(rejected) })
-              }
-          }
-          if !labels().contains(where: { $0.contains("No retained native session.") || $0.contains("Repository / immutable ID") }) {
-              press("Connection details, workflow checks & help", role: "AXDisclosureTriangle")
-          }
-          if real {
-              waitFor("exact-sandbox-repository-unconfirmed") {
-                  let visible = labels()
-                  return visible.contains(accepted) && visible.contains(where: { $0.contains(repository) }) &&
-                         visible.contains(where: { $0.contains(repositoryID) })
-              }
-              press("Disconnect original connection")
-          }
-          waitFor("original-session-retirement-unconfirmed") {
-              let visible = labels()
-              return !visible.contains(accepted) && visible.contains(where: { $0.contains("No retained native session.") })
-          }
-          let evidence: [String: Bool] = [
-              "nativeSecureInput": true, "originalSessionRetired": true,
-              "exactSandboxRead": real, "inertAuthenticationRefused": !real
-          ]
-          let encoded = try! JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys])
-          FileHandle.standardOutput.write(encoded)
-          SWIFT
-          /usr/bin/xcrun swiftc "$MRK_UI_WORK/native-pat.swift" -o "$MRK_UI_WORK/native-pat"
-      - name: Exercise the secure native handoff with one inert value
-        run: |
-          set -euo pipefail
-          umask 077
-          ulimit -c 0
-          pid="$(jq -er '.pid' "$MRK_UI_WORK/PAT-INPUT-READY.json")"
-          printf '%s' 'ghp_000000000000000000000000000000000000' |
-            "$MRK_UI_WORK/native-pat" "$pid" canary > "$MRK_UI_WORK/evidence/NATIVE-PAT.json"
-      - name: Retain only redacted evidence on success
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - name: Retain UI evidence from synthetic sessions only
+        id: evidence
+        if: ${{ !cancelled() && env.MRK_UI_WORK != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: private-native-pat-canary-${{ github.run_id }}
-          path: |
-            ${{ env.MRK_UI_WORK }}/evidence/AUDIT-SCOPE.json
-            ${{ env.MRK_UI_WORK }}/evidence/INSTALLED.json
-            ${{ env.MRK_UI_WORK }}/evidence/NATIVE-PAT.json
+          name: macos-release-ui-${{ matrix.suite }}-${{ env.RELEASE_SOURCE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_UI_WORK }}/evidence
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+      - name: Retry UI evidence transfer on an upload failure
+        if: ${{ !cancelled() && steps.evidence.outcome == 'failure' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-release-ui-recovered-${{ matrix.suite }}-${{ env.RELEASE_SOURCE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_UI_WORK }}/evidence
+          if-no-files-found: error
+          retention-days: 30
