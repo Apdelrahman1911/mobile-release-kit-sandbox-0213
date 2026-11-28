@@ -52,6 +52,7 @@ SUITE_SCENARIOS = {
     "git-branches": {"native-console-admission", "project-picker-and-saved-config", "read-create-rename-switch-exact-local-branches"},
     "release-initialization": {"native-console-admission", "project-picker-and-saved-config", "initialize-exact-release-files-cancel-repeat-and-refuse-conflict"},
     "cli-version": {"native-console-admission", "project-picker-and-saved-config", "cli-version-review-separate-consent-and-one-exact-save"},
+    "memory-input": {"native-console-admission", "project-picker-and-saved-config", "secure-p12-envelope-input-session-only"},
     "git-init": {"native-console-admission", "project-picker-and-saved-config", "never-adopt-existing-git-and-initialize-exact-empty-project"},
     "git-commit": {"native-console-admission", "project-picker-and-saved-config", "git-local-review-cancel-and-commit"},
     "git-index": {"native-console-admission", "project-picker-and-saved-config", "git-index-review-stage-unstage"},
@@ -206,8 +207,8 @@ def install(media, work, suite):
         need(proof["packageVersion"] == "0.2.12" and proof["sourceCommit"] ==
              "3aa536dfbb23f846377112a2e217f84dd44d83f5", "predecessor-fixture")
     project_parent = work / "fault-volume" if suite == "version-storage" else work
-    project = project_parent / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"} else "MRK Verification Android")
-    if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"}:
+    project = project_parent / ("MRK Verification iOS" if suite in {"memory-input", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"} else "MRK Verification Android")
+    if suite in {"memory-input", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"}:
         fixture = json.loads(Path("desktop/native/macos-normal-ui/MRKNormalAppUITests/Fixtures/normal-persistence-v1.json").read_bytes())
         for relative, encoded in fixture["files"].items():
             if relative.startswith("project/") or relative == "sources/synthetic.mobileprovision":
@@ -557,7 +558,7 @@ def observe(work, action, media, suite):
     capabilities = json.loads(client.fetch("/v2/capabilities"))
     ui = UI(client, evidence, capabilities["screen"])
     project_parent = work / "fault-volume" if suite == "version-storage" else work
-    project = project_parent / ("MRK Verification iOS" if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"} else "MRK Verification Android")
+    project = project_parent / ("MRK Verification iOS" if suite in {"memory-input", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"} else "MRK Verification Android")
     original = {path.relative_to(project): file_hash(path) for path in project.rglob("*")
                 if path.is_file() and ".git" not in path.relative_to(project).parts}
 
@@ -611,7 +612,7 @@ def observe(work, action, media, suite):
         ui.pick(project)
         ui.click("Project details & saved observations", contains=True)
         ui.node(str(project), category="statictext")
-        if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"}:
+        if suite in {"memory-input", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"}:
             # The real iOS identity is also shown in Apple setup. This is a
             # readback under the exact selected path, so identical labels are
             # allowed. No action targets either result.
@@ -623,7 +624,7 @@ def observe(work, action, media, suite):
         if check_version:
             ui.click("Edit version & build number")
             ui.click("Open saved version editor", category="button")
-            version = "Values: 1.2.3 · Build 7." if suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"} else "Values: 1.0.0 · Build 1."
+            version = "Values: 1.2.3 · Build 7." if suite in {"memory-input", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"} else "Values: 1.0.0 · Build 1."
             ui.node(version, category="statictext", contains=True)
         need(all(file_hash(project / name) == digest for name, digest in original.items()), "project-originals")
 
@@ -853,7 +854,7 @@ def observe(work, action, media, suite):
         await_status("Encrypted vault · unlocked")
         initial = read_vault_state()
         facts["createdOwnedEmptyVault"] = True
-        with_profile = suite in {"vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"}
+        with_profile = suite in {"memory-input", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable"}
         def backup_round_trip(known):
             backup, code = work / "backup-destination", work / "code-destination"
             backup.mkdir(mode=0o700)
@@ -991,6 +992,98 @@ def observe(work, action, media, suite):
             await_status("Not assigned to the current draft")
             need(read_vault_state(with_profile=True) == initial, "assessment-changed-original-encrypted-record")
             facts["originalRecordDecryptedForEnvelopeAssessmentAndKeptUnassigned"] = True
+
+    def memory_only_input():
+        nonlocal connection
+        need(os.environ.get("GITHUB_ACTIONS")=="true" and os.getuid()!=0,
+             "private-input-fixture-host")
+        fact=results["memoryInput"]={}
+        source=work/"disposable-p12"
+        source.mkdir(mode=0o700)
+        key,cert,bundle=(source / name for name in ("fixture.key","fixture.cer","fixture.p12"))
+        canary=("MRK-inert-verification-" + secrets.token_hex(16)).encode()
+        openssl="/usr/bin/openssl"
+        call(openssl,"req","-x509","-newkey","rsa:2048","-nodes","-keyout",str(key),"-out",str(cert),
+             "-days","1","-subj","/CN=Disposable MRK UI fixture/",timeout=35)
+        exporting=subprocess.run([openssl,"pkcs12","-export","-inkey",str(key),"-in",str(cert),"-out",str(bundle),
+            "-passout","stdin"],input=canary+b"\n",stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=20)
+        need(exporting.returncode==0 and bundle.is_file(),"disposable-p12-export")
+        bundle.chmod(0o600)
+        bundle_hash=file_hash(bundle)
+
+        def labels():
+            rows=ui.command("tree.snapshot",limit=800)["nodes"]
+            return {value for row in rows if row["visible"] for value in (row["name"], row["text"])}
+
+        def await_label(text):
+            until(lambda: text in labels(),40,"memory-session-state-" + text)
+
+        def select(name,value,moves):
+            ui.click(name,category="popupbutton")
+            ui.keys("home")
+            for _ in range(moves): ui.keys("down")
+            ui.keys("return")
+            until(lambda: ui.node(name,category="popupbutton")[1]["text"]==value,8,
+                  "original-memory-input-selection-"+name)
+
+        ui.page("Signing & accounts")
+        ui.click("Start session — keep inputs in memory",category="button")
+        select("Platform","iOS",1)
+        select("Input purpose","Build / signing only",1)
+        await_label("Context submitted · not yet policy-validated")
+        select("What would you like to provide?","Apple Distribution identity",3)
+        picker="Choose a signing or iOS build-input file"
+        ui.click("Select file…",category="button")
+        ui.node(picker,contains=True)
+        ui.choose_path(bundle,picker)
+        await_label("selected")
+
+        # Password controls intentionally expose no label/value through this
+        # WebKit AX bridge. Locate the single empty original entry only under
+        # its known field/help container. No real password enters the driver.
+        password="P12 export password"
+        tree=ui.command("tree.snapshot",limit=800)
+        help_buttons=[row for row in tree["nodes"] if row["visible"] and row["role"]=="button"
+                      and row["name"]=="Help: "+password]
+        need(len(help_buttons)==1,"unique-fixture-password-help")
+        fieldset=help_buttons[0]["id"].rsplit(".",2)[0]+"."
+        fields=[row for row in tree["nodes"] if row["visible"] and row["enabled"] and row["id"].startswith(fieldset)
+                and row["role"] in {"textfield","securetextfield"} and row["text"]==""]
+        need(len(fields)==1 and fields[0]["bounds"],"unique-original-p12-password-input")
+        ui.command("element.click",snapshot_id=tree["snapshot_id"],id=fields[0]["id"])
+        ui.command("text.insert",text=canary.decode())
+        need(not any(canary.decode() in label for label in labels()),"private-value-exposed-in-accessibility")
+        fact["syntheticInputMaskedInNativeAccessibility"] = True
+        save()
+        ui.click("Prepare private review",category="button")
+        await_label("Keep this input for this session?")
+        await_label("Native validation: not run")
+        ui.click("Keep for this session",category="button",region="Explicit private-input review")
+        await_label("retained only in this session")
+        fact["exactEnvelopeRetainedAsMemoryOnly"] = True
+        save()
+        # The local synthetic certificate checks file intake only. Nothing
+        # assigns it to the real Apple signing service or tests its trust.
+        if "Discard review" in labels():
+            ui.click("Discard review",category="button",region="Explicit private-input review")
+        ui.click("Discard session…",category="button")
+        ui.click("Go back",category="button",region="Confirm private-input lock")
+        await_label("retained only in this session")
+        ui.click("Discard session…",category="button")
+        ui.click("Discard session copies",category="button",region="Confirm private-input lock")
+        await_label("Storage closed")
+        need("retained only in this session" not in labels(),"memory-copy-remaining-after-discard")
+        fact["cancelAndExplicitDiscardLeftNoNativeMemoryRecord"] = True
+        root=Path.home()/"Library/Application Support/dev.mobile-release-kit.desktop"
+        need(not (root/"credential-vault-v1").exists(),"memory-input-created-encrypted-store")
+        for folder in (root,project,evidence):
+            for file in folder.rglob("*"):
+                if file.is_file() and not file.is_symlink() and ".git" not in file.parts:
+                    need(file.stat().st_size<=8*1024*1024,"unscanned-disposable-data-bound")
+                    need(canary not in file.read_bytes(),"synthetic-private-input-persisted")
+        need(file_hash(bundle)==bundle_hash and all(file_hash(project / path)==digest for path,digest in original.items()),
+             "private-intake-changed-project-or-source")
+        fact["projectAndOriginalP12PreservedNoPlaintextInArtifacts"] = True
 
     def recovery_idle():
         ui.page("Recover work")
@@ -2797,6 +2890,7 @@ print("original-native-close-sent")
             "git-branches": ("read-create-rename-switch-exact-local-branches", git_branches),
             "release-initialization": ("initialize-exact-release-files-cancel-repeat-and-refuse-conflict", release_initialization),
             "cli-version": ("cli-version-review-separate-consent-and-one-exact-save", cli_version_journey),
+            "memory-input": ("secure-p12-envelope-input-session-only", memory_only_input),
             "git-init": ("never-adopt-existing-git-and-initialize-exact-empty-project", git_initialize),
             "git-stale-stage": ("refuse-changed-reviewed-file-preserve-existing-index", git_observation),
             "vault-restart-stable": ("vault-restart-reassess", vault_journey),
@@ -2820,7 +2914,7 @@ print("original-native-close-sent")
         if suite in independent_journeys:
             name, journey = independent_journeys[suite]
             if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
-                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable", "artifact-scope", "installation-audit", "git-auth-boundaries", "git-auth-invalid", "release-initialization","cli-version"})):
+                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable", "artifact-scope", "installation-audit", "git-auth-boundaries", "git-auth-invalid", "release-initialization","cli-version","memory-input"})):
                     scenario(name, journey)
                 else:
                     scenarios[name] = dict(status="Blocked", reason="Fixture project selection failed")
