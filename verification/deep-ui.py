@@ -285,6 +285,8 @@ class UI:
                            "Confirm selected artifact inspection"} or region.startswith("Private input · ")) and found["truncated"]:
                 found = self.command("tree.snapshot", limit=800)
             parents = [row for row in found["nodes"] if row["name"] == region and row["visible"]]
+            if region == "Inspect first, then review what can safely be recovered":
+                parents = [row for row in parents if row["role"] == "group"]
             need(len(parents) == 1, f"missing-or-ambiguous-region-{region}")
             prefix = parents[0]["id"] + "."
             nodes = [row for row in found["nodes"] if row["id"].startswith(prefix) and row["visible"]
