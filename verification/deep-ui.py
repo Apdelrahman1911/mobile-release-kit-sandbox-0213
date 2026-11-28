@@ -47,9 +47,11 @@ SUITE_SCENARIOS = {
     "metadata": {"native-console-admission", "project-picker-and-saved-config", "metadata-negative-cancel-save-readback"},
     "projects": {"native-console-admission", "project-picker-and-saved-config", "project-switch-and-cli-isolation"},
     "cli-read": {"native-console-admission", "project-picker-and-saved-config", "installed-cli-read-data-and-refusals"},
+    "git-stale-stage": {"native-console-admission", "project-picker-and-saved-config", "refuse-changed-reviewed-file-preserve-existing-index"},
     "git-commit": {"native-console-admission", "project-picker-and-saved-config", "git-local-review-cancel-and-commit"},
     "git-index": {"native-console-admission", "project-picker-and-saved-config", "git-index-review-stage-unstage"},
     "vault-lifecycle": {"native-console-admission", "project-picker-and-saved-config", "vault-cancel-lock-reopen"},
+    "recovery-idle": {"native-console-admission", "project-picker-and-saved-config", "empty-original-build-input-inspect-with-no-recovery"},
     "installation-audit": {"native-console-admission", "project-picker-and-saved-config", "installation-read-only-correspondence"},
     "git-auth-invalid": {"native-console-admission", "project-picker-and-saved-config", "invalid-session-token-denied-and-cleared"},
     "git-auth-boundaries": {"native-console-admission", "project-picker-and-saved-config", "github-malformed-repository-refusal"},
@@ -276,7 +278,7 @@ class UI:
         else:
             found = self.command("tree.snapshot", limit=300)
             if (region in {"Local Git action status", "Review local Git change", "Explicit private-input review",
-                           "Encrypted backup and restore", "GitHub connection and observations", "Inspect selected artifact bytes", "Artifact byte inspection result",
+                           "Encrypted backup and restore", "GitHub connection and observations", "Inspect first, then review what can safely be recovered", "Inspect selected artifact bytes", "Artifact byte inspection result",
                            "Confirm selected artifact inspection"} or region.startswith("Private input · ")) and found["truncated"]:
                 found = self.command("tree.snapshot", limit=800)
             parents = [row for row in found["nodes"] if row["name"] == region and row["visible"]]
@@ -978,6 +980,70 @@ def observe(work, action, media, suite):
             await_status("Not assigned to the current draft")
             need(read_vault_state(with_profile=True) == initial, "assessment-changed-original-encrypted-record")
             facts["originalRecordDecryptedForEnvelopeAssessmentAndKeptUnassigned"] = True
+
+    def recovery_idle():
+        ui.page("Recover work")
+        section = "Inspect first, then review what can safely be recovered"
+        inspect = "Inspect build-input state"
+        review = "Review recovery attempt"
+        result_title = "No pending build-input record observed"
+        settled = "Operation settled"
+        report = results["recoveryProjection"] = {"ordinaryInspectActions": 0, "statusReads": 0}
+
+        def read_panel():
+            tree = ui.command("tree.snapshot", limit=800)
+            nodes = [row for row in tree["nodes"] if row["visible"]]
+            regions = [row["id"] + "." for row in nodes if row["name"] == section and row["role"] != "heading"
+                       and row["role"] != "statictext"]
+            need(len(regions) == 1, "original-build-input-recovery-section")
+            rows = [row for row in nodes if row["id"].startswith(regions[0])]
+            labels = {value for row in rows for value in (row["name"], row["text"])}
+            return rows, labels
+
+        def files_are_original():
+            contents = {path.relative_to(project): file_hash(path) for path in project.rglob("*")
+                       if path.is_file() and ".git" not in path.relative_to(project).parts}
+            return contents == original
+
+        _, label_set = read_panel()
+        need(result_title not in label_set and settled not in label_set and files_are_original(),
+             "existing-recovery-evidence-or-mutated-fixture")
+        _, before = ui.node(review, category="button", region=section)
+        need(not before["enabled"], "empty-fixture-enabled-recovery-before-inspect")
+        ui.click(inspect, category="button", region=section)
+        report["ordinaryInspectActions"] += 1
+        save()
+        next_status = time.monotonic() + 10
+        def settled_report():
+            nonlocal next_status
+            rows, labels = read_panel()
+            report["lastObservedStates"] = sorted(labels.intersection({result_title, settled, "Outcome: complete",
+                "Outcome:", "complete", "Operation running", "Review prepared", "Starting original operation",
+                "Cleanup unknown", "No new recovery outcome was confirmed"}))
+            if {"Cleanup unknown", "No new recovery outcome was confirmed"} & labels:
+                save()
+                raise AssertionError("original-empty-recovery-inspect-refused")
+            if settled in labels and result_title in labels and (
+                "Outcome: complete" in labels or {"Outcome:", "complete"} <= labels
+            ):
+                return rows, labels
+            if time.monotonic() >= next_status and report["statusReads"] < 3 and any(
+                row["name"] == "Check status" and row["enabled"] and row["role"] == "button" for row in rows
+            ):
+                ui.click("Check status", category="button", region=section)
+                report["statusReads"] += 1
+                next_status = time.monotonic() + 10
+                save()
+            return None
+        rows, labels = until(settled_report, 55, "original-empty-inspect-no-settled-result")
+        need("No lifecycle failure was reported. This operation concerns project build inputs only, not release readiness." in labels,
+             "empty-recovery-return-reason")
+        need(not any(row["name"] in {review, "Recover reviewed build inputs", "Retire reviewed metadata"} and row["enabled"]
+                     for row in rows) and not any(row["role"] == "checkbox" for row in rows),
+             "empty-inspection-granted-a-mutation")
+        need(not any(label.startswith("Recorded session:") for label in labels) and files_are_original(),
+             "empty-inspection-invented-record-or-changed-project-files")
+        report["idleReportPreservedProjectAndAdmittedNoMutation"] = True
 
     def installation_audit():
         receipt = PRODUCT / "installation-v2.json"
@@ -1702,6 +1768,55 @@ if action == "read", label == "Keep reviewing" {
                 observation["exactCommitMetadataTreeParentAndWorktree"] = True
                 return
 
+            if suite == "git-stale-stage":
+                proof = results["gitStaleStage"] = {}
+                need(git("diff", "--cached", "--name-only") == b"pre-staged-owner.bin\n" and
+                     git("show", ":pre-staged-owner.bin") == unrelated_body, "fixture-unrelated-index-identity")
+                press_after_settlement("Local Git changes", "Review files to stage")
+                await_heading("Review files to stage")
+                need(native_control(review, "AXStaticText", "README.md")["matches"] == 1
+                     and native_control(review, "AXStaticText", "pre-staged-owner.bin")["matches"] == 0,
+                     "unexpected-git-stage-review-roster")
+                need(native_control(review, "AXButton", "Stage these files")["enabled"] is False,
+                     "stage-ready-without-consent")
+                native_control(review, "AXCheckBox", reviewed, press=True)
+                need(native_control(review, "AXCheckBox", reviewed).get("checked") is True,
+                     "original-git-stage-consent")
+                changed = initial + marker + b"Concurrent disposable working-file replacement.\n"
+                with readme.open("wb") as stream:
+                    stream.write(changed)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                proof["fixtureFileChangedAfterReview"] = True
+                save()
+                admitted = native_control(review, "AXButton", "Stage these files")
+                if admitted.get("enabled") is True:
+                    native_control(review, "AXButton", "Stage these files", press=True)
+                    proof["oneApplySentForExactOriginalReview"] = True
+                end = time.monotonic() + 55
+                while time.monotonic() < end:
+                    safe = {"Git action did not complete", "Git action needs attention", "Git recovery is needed"}
+                    labels = [label for label in safe if native_control(status_region, "AXHeading", label)["matches"] == 1]
+                    if labels:
+                        proof["originalRefusal"] = labels
+                        break
+                    if not admitted.get("enabled") and native_control(review, "AXButton", "Stage these files").get("enabled") is False:
+                        proof["reviewDisabledAfterStaleObservation"] = True
+                        break
+                    check = native_control(status_region, "AXButton", "Check action")
+                    if check.get("enabled") is True:
+                        native_control(status_region, "AXButton", "Check action", press=True)
+                    need(native_control(status_region, "AXHeading", "Selected files staged")["matches"] == 0,
+                         "unreviewed-changed-file-reported-staged")
+                    time.sleep(1.5)
+                need(git("rev-parse","HEAD") == head and git("diff", "--cached", "--name-only") == b"pre-staged-owner.bin\n"
+                     and git("show", ":pre-staged-owner.bin") == unrelated_body and unrelated.read_bytes() == unrelated_body
+                     and readme.read_bytes() == changed, "stale-apply-changed-worktree-branch-or-original-index")
+                need(proof.get("originalRefusal") or proof.get("reviewDisabledAfterStaleObservation"),
+                     "no-original-refusal-or-disabled-review-evidence")
+                proof["reviewRefusedAndOriginalStagedBytesPreserved"] = True
+                return
+
             press_after_settlement("Local Git changes", "Review files to stage")
             await_heading("Review files to stage")
             need(native_control(review, "AXStaticText", "README.md")["matches"] == 1, "git-stage-review-path")
@@ -1767,9 +1882,17 @@ if action == "read", label == "Keep reviewing" {
 
         if suite == "git-commit":
             git("add", "--", "README.md")
+        unrelated = project / "pre-staged-owner.bin"
+        unrelated_body = bytes(range(256)) * 4
+        if suite == "git-stale-stage":
+            with unrelated.open("xb") as stream:
+                stream.write(unrelated_body)
+            git("add", "--", unrelated.name)
         before = git("status", "--porcelain=v1")
         head = git("rev-parse", "HEAD")
         expected_state = b"M  README.md\n" if suite == "git-commit" else b" M README.md\n"
+        if suite == "git-stale-stage":
+            expected_state += b"A  pre-staged-owner.bin\n"
         need(before == expected_state, "exact-synthetic-worktree-change")
         try:
             ui.page("GitHub")
@@ -1805,7 +1928,7 @@ if action == "read", label == "Keep reviewing" {
                  window["y"] + 35 < y < min(window["y"] + window["height"] - 8, ui.screen["height"] - 65),
                  "readme-checkbox-outside-app-viewport")
             ui.command("element.click", snapshot_id=tree["snapshot_id"], id=select[0]["id"])
-            if suite in {"git-index", "git-commit"}:
+            if suite in {"git-index", "git-commit", "git-stale-stage"}:
                 # The workspace journey already verifies the working-file diff.
                 # Leave that extra AX subtree closed for the separate index test.
                 git_index_journey(head)
@@ -1819,8 +1942,9 @@ if action == "read", label == "Keep reviewing" {
             need(git("status", "--porcelain=v1") == before and git("rev-parse", "HEAD") == head
                  and git("diff", "--cached", "--name-only") == b"", "git-read-affected-repository")
         finally:
-            need(readme.read_bytes() == initial + marker, "git-read-changed-the-synthetic-input")
-            readme.write_bytes(initial)
+            if suite != "git-stale-stage":
+                need(readme.read_bytes() == initial + marker, "git-read-changed-the-synthetic-input")
+                readme.write_bytes(initial)
 
     def version_fault_journey():
         nonlocal connection
@@ -2035,6 +2159,7 @@ if action == "read", label == "Keep reviewing" {
             "cli-read": ("installed-cli-read-data-and-refusals", cli_read_journey),
             "git-index": ("git-index-review-stage-unstage", git_observation),
             "git-commit": ("git-local-review-cancel-and-commit", git_observation),
+            "git-stale-stage": ("refuse-changed-reviewed-file-preserve-existing-index", git_observation),
             "vault-restart-stable": ("vault-restart-reassess", vault_journey),
             "vault-lifecycle": ("vault-cancel-lock-reopen", vault_journey),
             "vault-profile": ("vault-profile-save-bind-unlock", vault_journey),
@@ -2047,6 +2172,7 @@ if action == "read", label == "Keep reviewing" {
             "version-kill": ("interrupted-version-review-no-replay", version_fault_journey),
             "artifact-scope": ("aab-readback-and-malformed-refusal", aab_readback),
             "installation-audit": ("installation-read-only-correspondence", installation_audit),
+            "recovery-idle": ("empty-original-build-input-inspect-with-no-recovery", recovery_idle),
             "git-auth-boundaries": ("github-malformed-repository-refusal", github_input_boundaries),
             "git-auth-invalid": ("invalid-session-token-denied-and-cleared", github_invalid_token),
         }
