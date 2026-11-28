@@ -1,0 +1,32 @@
+name: Consolidated qualification branch regressions on Linux
+on:
+  push:
+    branches: [verify/exact-0213-feature-coverage]
+    paths: ['.github/workflows/verify-qualification-linux.yml']
+permissions:
+  contents: read
+jobs:
+  checked-regressions:
+    if: >-
+      github.repository_id == '1474053971' && github.actor == 'Apdelrahman1911' &&
+      github.event.repository.private == false && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: '1414d1ed545659bd3cfafa49c89ce42908d1bee7'
+          persist-credentials: false
+      - name: Verify original test-only source and affected contracts
+        env:
+          PYTHONPATH: src
+        run: |
+          set -u
+          test "$(git rev-parse HEAD)" = '1414d1ed545659bd3cfafa49c89ce42908d1bee7' || exit 1
+          status=0
+          python3 -B -m unittest discover -s tests/desktop -p 'test_android_provider_preparation.py' || status=1
+          python3 -B -m unittest discover -s tests/desktop -p 'test_macos_ios_pending_account.py' || status=1
+          python3 -B -m unittest discover -s tests/desktop -p 'test_macos_release_media.py' || status=1
+          python3 -B -m unittest discover -s tests/unit -p 'test_git_switch_owned.py' || status=1
+          exit "$status"
