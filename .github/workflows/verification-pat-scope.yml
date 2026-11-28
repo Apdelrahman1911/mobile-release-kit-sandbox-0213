@@ -1,0 +1,55 @@
+name: Audit existing sandbox PAT scope without using Desktop
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  inspect:
+    if: >-
+      github.repository_id == '1474053971' && github.actor == 'Apdelrahman1911' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    environment: mobile-candidate
+    steps:
+      - name: Classify authorization without retaining credential, account or response values
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          TEST_TOKEN: ${{ secrets.PAT_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -I -B - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          class RefuseRedirects(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          token = os.environ.pop('TEST_TOKEN', '')
+          if not token:
+              raise SystemExit('The stored sandbox PAT is unavailable.')
+          client = urllib.request.build_opener(urllib.request.ProxyHandler({}), RefuseRedirects())
+          headers = {'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json',
+                     'X-GitHub-Api-Version': '2022-11-28'}
+          request = urllib.request.Request('https://api.github.com/user', headers=headers, method='GET')
+          receipt = {'tokenKind': 'classic' if token.startswith('ghp_') else (
+              'fine-grained' if token.startswith('github_pat_') else 'other')}
+          try:
+              with client.open(request, timeout=12) as response:
+                  scopes = {entry.strip() for entry in response.headers.get('X-OAuth-Scopes', '').split(',')} - {''}
+                  account = json.loads(response.read(16384))
+                  receipt.update(userLookup=response.status, accountIsRepositoryOwner=(account.get('login') == 'Apdelrahman1911'),
+                                 classicBroadScope=any(scope in {'repo','public_repo','workflow','delete_repo','admin:org',
+                                                          'gist','write:packages','delete:packages'} or scope.startswith('admin:')
+                                                       for scope in scopes), classicScopeHeaderPresent=bool(scopes))
+          except urllib.error.HTTPError as error:
+              receipt.update(userLookup=error.code)
+          print(json.dumps(receipt, sort_keys=True))
+          PY
