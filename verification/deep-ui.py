@@ -51,6 +51,7 @@ SUITE_SCENARIOS = {
     "git-index": {"native-console-admission", "project-picker-and-saved-config", "git-index-review-stage-unstage"},
     "vault-lifecycle": {"native-console-admission", "project-picker-and-saved-config", "vault-cancel-lock-reopen"},
     "installation-audit": {"native-console-admission", "project-picker-and-saved-config", "installation-read-only-correspondence"},
+    "git-auth-invalid": {"native-console-admission", "project-picker-and-saved-config", "invalid-session-token-denied-and-cleared"},
     "git-auth-boundaries": {"native-console-admission", "project-picker-and-saved-config", "github-malformed-repository-refusal"},
     "artifact-scope": {"native-console-admission", "project-picker-and-saved-config", "aab-readback-and-malformed-refusal"},
     "vault-backup": {"native-console-admission", "project-picker-and-saved-config", "vault-backup-restore-unassigned"},
@@ -275,7 +276,7 @@ class UI:
         else:
             found = self.command("tree.snapshot", limit=300)
             if (region in {"Local Git action status", "Review local Git change", "Explicit private-input review",
-                           "Encrypted backup and restore", "Inspect selected artifact bytes", "Artifact byte inspection result",
+                           "Encrypted backup and restore", "GitHub connection and observations", "Inspect selected artifact bytes", "Artifact byte inspection result",
                            "Confirm selected artifact inspection"} or region.startswith("Private input · ")) and found["truncated"]:
                 found = self.command("tree.snapshot", limit=800)
             parents = [row for row in found["nodes"] if row["name"] == region and row["visible"]]
@@ -1020,6 +1021,52 @@ def observe(work, action, media, suite):
              "github-input-refusal-wrote-project")
         results["gitInputRefusals"] = {"malformedTargetNoDeviceCode": True, "malformedTargetNoTokenEntry": True,
                                        "emptyClearsDraft": True, "projectInputsUnchanged": True}
+
+    def github_invalid_token():
+        ui.page("GitHub")
+        ui.click("Connect", category="radiobutton", region="GitHub tasks")
+        ui.edit("Your app’s GitHub repository", "Apdelrahman1911/mobile-release-kit-sandbox-0213")
+        ui.click("Advanced: use a personal access token", contains=True)
+        region = "GitHub connection and observations"
+        command = "Connect for read-only observations"
+        token_label = "Advanced session-only user token"
+        def entry_observed():
+            rows = [r for r in ui.command("tree.snapshot", limit=800)["nodes"] if r["visible"]]
+            names = {label for row in rows for label in (row["name"],row["text"])}
+            if command in names:
+                return "available"
+            if "Token entry is unavailable in this build." in names:
+                return "build-gated"
+            return None
+        entry = until(entry_observed, 38, "valid-repository-did-not-admit-synthetic-token-entry")
+        need(entry == "available", "installed-app-disabled-token-entry")
+        # There is no authorized or real credential in this workspace.
+        # This single deliberately invalid value is for one denial check.
+        (snapshot, target) = ui.reveal(token_label, contains=True, enabled=True, region=region)
+        need(target["role"] in {"textfield","securetextfield"}, "original-token-field-role")
+        ui.command("element.click", snapshot_id=snapshot,id=target["id"])
+        ui.command("text.insert",text="ghp_" + ("0" * 36))
+        ui.click(command, category="button", region=region)
+        fact = results["gitInputRefusals"] = {"syntheticInertValueSubmittedOnce":True}
+        save()
+        def denied():
+            rows = ui.command("tree.snapshot", limit=800)["nodes"]
+            labels = {label for node in rows if node["visible"] for label in (node["text"],node["name"])}
+            need(not {"Connected for read-only checks","Account verified — repository not yet checked"} & labels,
+                 "invalid-synthetic-token-established-connection")
+            return any("Authentication was refused. Retire the original request before explicitly authenticating again." in label
+                       for label in labels)
+        until(denied, 45, "original-invalid-token-denial-unobserved")
+        fact["installedAppReportedAuthenticationDenied"] = True
+        ui.click("Check connection status", category="button", region=region)
+        _, disconnect = ui.node("Disconnect original connection", category="button", region=region)
+        if disconnect["enabled"]:
+            ui.click("Disconnect original connection", category="button", region=region)
+        ui.node("Not connected", category="statictext", contains=True, region=region)
+        _, settled = ui.node("Disconnect original connection", category="button", region=region)
+        need(not settled["enabled"] and all(file_hash(project / path) == digest for path,digest in original.items()),
+             "invalid-token-retained-native-session-or-mutated-project")
+        fact["noSessionRetainedAndProjectUnchanged"] = True
 
     def aab_readback():
         ui.page("Build files")
@@ -2001,11 +2048,12 @@ if action == "read", label == "Keep reviewing" {
             "artifact-scope": ("aab-readback-and-malformed-refusal", aab_readback),
             "installation-audit": ("installation-read-only-correspondence", installation_audit),
             "git-auth-boundaries": ("github-malformed-repository-refusal", github_input_boundaries),
+            "git-auth-invalid": ("invalid-session-token-denied-and-cleared", github_invalid_token),
         }
         if suite in independent_journeys:
             name, journey = independent_journeys[suite]
             if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
-                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable", "artifact-scope", "installation-audit", "git-auth-boundaries"})):
+                if scenario("project-picker-and-saved-config", lambda: select_project(check_version=suite not in {"cli-read", "vault-profile", "vault-backup", "vault-upgrade", "vault-restart", "vault-restart-stable", "artifact-scope", "installation-audit", "git-auth-boundaries", "git-auth-invalid"})):
                     scenario(name, journey)
                 else:
                     scenarios[name] = dict(status="Blocked", reason="Fixture project selection failed")
