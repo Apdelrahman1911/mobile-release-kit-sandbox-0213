@@ -48,6 +48,7 @@ SUITE_SCENARIOS = {
     "projects": {"native-console-admission", "project-picker-and-saved-config", "project-switch-and-cli-isolation"},
     "cli-read": {"native-console-admission", "project-picker-and-saved-config", "installed-cli-read-data-and-refusals"},
     "git-stale-stage": {"native-console-admission", "project-picker-and-saved-config", "refuse-changed-reviewed-file-preserve-existing-index"},
+    "git-branches": {"native-console-admission", "project-picker-and-saved-config", "read-create-rename-switch-exact-local-branches"},
     "git-init": {"native-console-admission", "project-picker-and-saved-config", "never-adopt-existing-git-and-initialize-exact-empty-project"},
     "git-commit": {"native-console-admission", "project-picker-and-saved-config", "git-local-review-cancel-and-commit"},
     "git-index": {"native-console-admission", "project-picker-and-saved-config", "git-index-review-stage-unstage"},
@@ -281,12 +282,13 @@ class UI:
             nodes = found["nodes"]
         else:
             found = self.command("tree.snapshot", limit=300)
-            if (region in {"Local Git action status", "Review local Git change", "Set up local Git", "Review local Git initialization", "Explicit private-input review",
+            if (region in {"Local Git action status", "Review local Git change", "Set up local Git", "Review local Git initialization", "Switch local branch", "Rename current local branch", "Local branches", "Local Git read status", "Local Git changes", "Review new local branch", "Review local branch rename", "Review local branch switch", "Explicit private-input review",
                            "Encrypted backup and restore", "GitHub connection and observations", "Inspect first, then review what can safely be recovered", "Inspect selected artifact bytes", "Artifact byte inspection result",
                            "Confirm selected artifact inspection"} or region.startswith("Private input · ")) and found["truncated"]:
                 found = self.command("tree.snapshot", limit=800)
             parents = [row for row in found["nodes"] if row["name"] == region and row["visible"]]
-            if region == "Inspect first, then review what can safely be recovered":
+            if region in {"Inspect first, then review what can safely be recovered", "Local branches", "Review new local branch",
+                          "Review local branch rename", "Review local branch switch", "Review local Git initialization"}:
                 parents = [row for row in parents if row["role"] == "group"]
             need(len(parents) == 1, f"missing-or-ambiguous-region-{region}")
             prefix = parents[0]["id"] + "."
@@ -1545,6 +1547,181 @@ if action == "read", label == "Keep reviewing" {
              "exact-fixture-focus-probe-" + str(reply.returncode))
         return reply.stdout == b"focused\n"
 
+    def git_nodes(region, name, role, *, enabled=False):
+        tree = ui.command("tree.snapshot", limit=800)
+        containers = [row for row in tree["nodes"] if row["role"] == "group" and row["name"] == region and row["visible"]]
+        need(len(containers) <= 1, "ambiguous-git-original-region-" + region)
+        if not containers:
+            return []
+        prefix = containers[0]["id"] + "."
+        return [row for row in tree["nodes"] if row["id"].startswith(prefix) and row["role"] == role
+                and row["visible"] and name in (row["name"], row["text"]) and (not enabled or row["enabled"])]
+
+    def git_has(name, role, region, *, enabled=False):
+        return len(git_nodes(region, name, role, enabled=enabled)) == 1
+
+    def wait_for_git_original(title, region, *, read=False, outcome=None):
+        status = "Local Git read status" if read else "Local Git action status"
+        check = "Check read" if read else "Check action"
+        refused = ("Local Git read did not complete", "Local Git read needs attention") if read else (
+            "Git action did not complete", "Git action needs attention", "Git recovery is needed")
+        next_check = time.monotonic() + 3
+
+        def observe():
+            nonlocal next_check
+            if git_has(title, "heading", region) and (outcome is None or outcome()):
+                return True
+            if any(git_has(label, "heading", status) for label in refused):
+                raise AssertionError("original-git-operation-refused-" + title)
+            if time.monotonic() >= next_check and git_has(check, "button", status, enabled=True):
+                ui.click(check, category="button", region=status)
+                next_check = time.monotonic() + 4
+            return False
+
+        until(observe, 60, "original-git-result-" + title)
+
+    def git_branches():
+        fact = results["gitBranches"] = {}
+        action_status = "Local Git action status"
+        read_status = "Local Git read status"
+        group = "Local Git changes"
+        start_branch = b"refs/heads/main"
+        alternate = "mrk-switch-fixture"
+        created = "mrk-created-fixture"
+        renamed = "mrk-renamed-fixture"
+        readme = project / "README.md"
+        main_bytes = readme.read_bytes()
+        alternate_bytes = main_bytes + b"\nReviewed alternate fixture content.\n"
+
+        def git(*args):
+            return call("/usr/bin/git", "-C", str(project), *args).stdout.rstrip(b"\n")
+
+        def file_map():
+            return {p.relative_to(project): file_hash(p) for p in project.rglob("*")
+                    if p.is_file() and ".git" not in p.relative_to(project).parts}
+
+        def refs():
+            return {ref.encode(): oid.encode() for ref, oid in
+                    (row.split(" ", 1) for row in git("for-each-ref", "--format=%(refname) %(objectname)").decode().splitlines())}
+
+        def branch_ref(name):
+            return ("refs/heads/" + name).encode()
+
+        def runnable(label, region):
+            until(lambda: git_has(label, "button", region, enabled=True), 15, "git-action-admission-" + label)
+
+        def refresh(branch_name):
+            if git_has("Check local Git access", "button", read_status, enabled=True):
+                ui.click("Check local Git access", category="button", region=read_status)
+            runnable("Refresh changes", "Local Git changes")
+            ui.click("Refresh changes", category="button", region="Local Git changes")
+            if not git_has("Read local branches", "button", group, enabled=True):
+                wait_for_git_original("Local Git read finished", read_status, read=True)
+            runnable("Read local branches", group)
+            ui.click("Read local branches", category="button", region=group)
+            wait_for_git_original("Local Git read finished", read_status, read=True,
+                                  outcome=lambda: git_has(branch_name, "statictext", group))
+            runnable("Check local Git actions", action_status)
+            ui.click("Check local Git actions", category="button", region=action_status)
+
+        def field(label, value, region):
+            ui.click(label, category="textfield", region=region)
+            ui.keys("command", "a")
+            ui.command("text.insert", text=value)
+
+        def apply(review, heading, action, consent, outcome):
+            wait_for_git_original(heading, review)
+            need(git_has(action, "button", review) and not git_has(action, "button", review, enabled=True),
+                 "git-branch-apply-admitted-before-consent")
+            ui.click(consent, category="checkbox", region=review)
+            ui.click(action, category="button", region=review)
+            wait_for_git_original(outcome, action_status)
+
+        original_head = git("rev-parse", "HEAD")
+        git("switch", "-c", alternate)
+        readme.write_bytes(alternate_bytes)
+        git("add", "--", readme.name)
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Alternate content fixture")
+        target_head = git("rev-parse", "HEAD")
+        git("switch", "main")
+        need(git("status","--porcelain=v1")==b"" and main_bytes==readme.read_bytes() and original_head!=target_head,
+             "branch-preconditions")
+        original_files = file_map()
+        unchanged_rows = original_files.copy()
+        del unchanged_rows[readme.relative_to(project)]
+        original_refs = {start_branch: original_head, branch_ref(alternate): target_head}
+        need(refs()==original_refs and git("remote")==b"", "branch-fixture-local-only")
+        ui.page("GitHub")
+        ui.click("Connect", category="radiobutton", region="GitHub tasks")
+        ui.click("Local branches", contains=True)
+        refresh("main")
+        need(git_has(alternate, "statictext", group) and git("symbolic-ref","HEAD")==start_branch and refs()==original_refs,
+             "local-ref-list-changed-project")
+        fact["twoOriginalLocalRefsObserved"] = True
+        save()
+
+        # Branch creation and branch rename share the same title. The create
+        # field is the direct field of this section, not the nested rename.
+        controls = git_nodes(group, "New local branch name", "textfield")
+        rename_controls = git_nodes("Rename current local branch", "New local branch name", "textfield")
+        need(len(controls)==2 and len(rename_controls)==1, "branch-field-roster")
+        target_label = "New local branch name"
+        # The create field immediately follows its heading in the same section.
+        tree = ui.command("tree.snapshot", limit=800)
+        direct = [row for row in tree["nodes"] if row["role"]=="textfield" and row["name"]==target_label and
+                  row["visible"] and row["id"] != rename_controls[0]["id"]]
+        need(len(direct)==1 and direct[0]["bounds"] is not None, "branch-create-field")
+        ui.reveal("Create a new local branch without switching", category="heading", region=group)
+        tree = ui.command("tree.snapshot", limit=800)
+        target = [row for row in tree["nodes"] if row["role"]=="textfield" and row["name"]==target_label and
+                  row["visible"] and row["id"] != rename_controls[0]["id"]]
+        need(len(target)==1 and target[0]["enabled"], "branch-create-field-identity")
+        ui.command("element.click", snapshot_id=tree["snapshot_id"], id=target[0]["id"])
+        ui.command("text.insert", text=created)
+        runnable("Review new local branch", group)
+        ui.click("Review new local branch", category="button", region=group)
+        apply("Review new local branch", "Create " + created + " locally", "Create this local branch",
+              "I reviewed this name and starting commit; keep my current branch and files unchanged.", "Local branch created")
+        expected_refs = original_refs | {branch_ref(created): original_head}
+        need(refs()==expected_refs and git("symbolic-ref","HEAD")==start_branch and file_map()==original_files
+             and git("status","--porcelain=v1")==b"", "branch-create-changed-checkout-files-or-unrelated-refs")
+        fact["createdExactBranchWithoutSwitching"] = True
+        save()
+
+        refresh("main")
+        field("New local branch name", renamed, "Rename current local branch")
+        runnable("Review branch rename", "Rename current local branch")
+        ui.click("Review branch rename", category="button", region="Rename current local branch")
+        apply("Review local branch rename", "Rename main to " + renamed, "Rename this local branch",
+              "I reviewed the old and new names. Rename only this local branch.", "Local branch renamed")
+        del expected_refs[start_branch]
+        expected_refs[branch_ref(renamed)] = original_head
+        need(refs()==expected_refs and git("symbolic-ref","HEAD")==branch_ref(renamed) and file_map()==original_files
+             and git("status","--porcelain=v1")==b"", "branch-rename-changed-contents-tip-or-unrelated-refs")
+        fact["renamedExactCurrentRefWithoutChangingFiles"] = True
+        save()
+
+        refresh(renamed)
+        switch_region = "Switch local branch"
+        ui.click("Local branch", category="popupbutton", region=switch_region)
+        ui.keys("home")
+        ui.keys("down")
+        ui.keys("down")
+        ui.keys("return")
+        until(lambda: any(node["text"]==alternate for node in git_nodes(
+            switch_region, "Local branch", "popupbutton")), 5, "branch-picker-exact-alternate")
+        runnable("Review branch switch", switch_region)
+        ui.click("Review branch switch", category="button", region=switch_region)
+        apply("Review local branch switch", "Switch to " + alternate, "Switch to this local branch",
+              "I reviewed the target branch and listed content changes. Switch this clean checkout only.", "Local branch switched")
+        changed_rows = file_map()
+        del changed_rows[readme.relative_to(project)]
+        need(refs()==expected_refs and git("symbolic-ref","HEAD")==branch_ref(alternate)
+             and git("rev-parse","HEAD")==target_head and git("status","--porcelain=v1")==b""
+             and readme.read_bytes()==alternate_bytes and git("show",":README.md")==alternate_bytes.rstrip(b"\n")
+             and changed_rows==unchanged_rows and git("remote")==b"", "branch-switch-output-not-exact")
+        fact["checkedOutReviewedContentAndKeptAllOtherRefs"] = True
+
     def git_initialize():
         ui.page("GitHub")
         ui.click("Connect", category="radiobutton", region="GitHub tasks")
@@ -1558,11 +1735,11 @@ if action == "read", label == "Keep reviewing" {
 
         def ready_for_review():
             ui.click("Check local Git actions", category="button", region=status)
-            ui.node(review, category="button", enabled=True, region=scope)
+            until(lambda: git_has(review, "button", scope, enabled=True), 10, "initialize-review-admission")
 
         def begin_review():
             ui.click(review, category="button", region=scope)
-            ui.node("Create an empty local repository", category="heading", region=preview)
+            wait_for_git_original("Create an empty local repository", preview, read=False)
             _, button = ui.node(apply, category="button", region=preview)
             need(not button["enabled"], "unreviewed-initialization-admitted")
 
@@ -1577,20 +1754,7 @@ if action == "read", label == "Keep reviewing" {
         ui.click("I reviewed this folder. Create only its empty local Git repository.",
                  category="checkbox", region=preview)
         ui.click(apply, category="button", region=preview)
-        next_read = time.monotonic() + 5
-        def settle_original():
-            nonlocal next_read
-            tree=ui.command("tree.snapshot",limit=800)
-            labels={label for row in tree["nodes"] if row["visible"] for label in (row["name"],row["text"])}
-            if "Local repository created" in labels:
-                return True
-            need(not {"Git action did not complete","Git action needs attention","Git recovery is needed"} & labels,
-                 "local-original-initialization-refused")
-            if time.monotonic() >= next_read and any(row["name"]=="Check action" and row["enabled"] for row in tree["nodes"] if row["visible"]):
-                ui.click("Check action", category="button", region=status)
-                next_read = time.monotonic()+5
-            return False
-        until(settle_original,55,"original-initialization-never-settled")
+        wait_for_git_original("Local repository created", status, read=False)
         def git(*args, check=True):
             return call("/usr/bin/git","-C",str(project),*args,check=check)
         folder = project / ".git"
@@ -2334,6 +2498,7 @@ if action == "read", label == "Keep reviewing" {
             "cli-read": ("installed-cli-read-data-and-refusals", cli_read_journey),
             "git-index": ("git-index-review-stage-unstage", git_observation),
             "git-commit": ("git-local-review-cancel-and-commit", git_observation),
+            "git-branches": ("read-create-rename-switch-exact-local-branches", git_branches),
             "git-init": ("never-adopt-existing-git-and-initialize-exact-empty-project", git_initialize),
             "git-stale-stage": ("refuse-changed-reviewed-file-preserve-existing-index", git_observation),
             "vault-restart-stable": ("vault-restart-reassess", vault_journey),
