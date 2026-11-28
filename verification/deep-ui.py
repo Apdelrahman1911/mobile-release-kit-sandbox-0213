@@ -13,6 +13,7 @@ import secrets
 import shutil
 import stat
 import subprocess
+import sys
 import time
 
 
@@ -49,6 +50,7 @@ SUITE_SCENARIOS = {
     "cli-read": {"native-console-admission", "project-picker-and-saved-config", "installed-cli-read-data-and-refusals"},
     "git-stale-stage": {"native-console-admission", "project-picker-and-saved-config", "refuse-changed-reviewed-file-preserve-existing-index"},
     "git-branches": {"native-console-admission", "project-picker-and-saved-config", "read-create-rename-switch-exact-local-branches"},
+    "release-initialization": {"native-console-admission", "project-picker-and-saved-config", "initialize-exact-release-files-cancel-repeat-and-refuse-conflict"},
     "git-init": {"native-console-admission", "project-picker-and-saved-config", "never-adopt-existing-git-and-initialize-exact-empty-project"},
     "git-commit": {"native-console-admission", "project-picker-and-saved-config", "git-local-review-cancel-and-commit"},
     "git-index": {"native-console-admission", "project-picker-and-saved-config", "git-index-review-stage-unstage"},
@@ -282,7 +284,7 @@ class UI:
             nodes = found["nodes"]
         else:
             found = self.command("tree.snapshot", limit=300)
-            if (region in {"Local Git action status", "Review local Git change", "Set up local Git", "Review local Git initialization", "Switch local branch", "Rename current local branch", "Local branches", "Local Git read status", "Local Git changes", "Review new local branch", "Review local branch rename", "Review local branch switch", "Explicit private-input review",
+            if (region in {"Local Git action status", "Review local Git change", "Set up local Git", "Review local Git initialization", "Project initialization", "Switch local branch", "Rename current local branch", "Local branches", "Local Git read status", "Local Git changes", "Review new local branch", "Review local branch rename", "Review local branch switch", "Explicit private-input review",
                            "Encrypted backup and restore", "GitHub connection and observations", "Inspect first, then review what can safely be recovered", "Inspect selected artifact bytes", "Artifact byte inspection result",
                            "Confirm selected artifact inspection"} or region.startswith("Private input · ")) and found["truncated"]:
                 found = self.command("tree.snapshot", limit=800)
@@ -1547,6 +1549,124 @@ if action == "read", label == "Keep reviewing" {
              "exact-fixture-focus-probe-" + str(reply.returncode))
         return reply.stdout == b"focused\n"
 
+    def release_initialization():
+        sys.path.insert(0, str((Path("release-source") / "src").resolve()))
+        from mobile_release.initialization_targets import prepare_input
+        from mobile_release.config_payloads import prepare_edit_ignore
+
+        ui.page("Overview")
+        zone = "Project initialization"
+        repo = "Apdelrahman1911/mobile-release-kit"
+        pin = "7e2b0eaa4e320f72a82468c84d4c61e322dbe7fc"
+        facts = results["releaseInitialization"] = {}
+        config = project / "release/mobile-release.json"
+        sentinel = project / "public/store/android/en-US/title.txt"
+        need(project.is_relative_to(work) and not project.is_symlink() and
+             config.is_file() and not sentinel.exists() and not (project / ".github").exists(),
+             "only-disposable-clean-initialization-fixture")
+        draft = json.loads(config.read_bytes())
+        expected = prepare_input(draft,repo,pin)
+        target = {Path(path): (prepare_edit_ignore((project / ".gitignore").read_bytes())[0] if i == 1
+                               else expected.desired(i)) for i,path in enumerate(expected.paths)}
+        # Keep the normally loaded draft, but stage the original fixture file
+        # outside its root so that initialization can create its saved copy.
+        config.rename(work / "baseline-config-preserved.json")
+        sentinel.parent.mkdir(parents=True)
+        sentinel.write_bytes(b"Previously prepared disposable Store title.\n")
+        target[sentinel.relative_to(project)] = sentinel.read_bytes()
+        sentinel_identity = sentinel.stat().st_ino
+
+        def source_state():
+            return {p.relative_to(project): (file_hash(p),p.stat().st_ino) for p in project.rglob("*")
+                    if p.is_file() and ".git" not in p.relative_to(project).parts}
+
+        baseline = source_state()
+        start, confirm = "Review initialization", "Initialize project"
+        check = "Check status"
+        consent = "I reviewed the complete plan above and confirm these local file creations and ignore additions."
+        refused = "Existing targets differ — nothing overwritten"
+
+        def read_region():
+            tree = ui.command("tree.snapshot", limit=800)
+            groups = [r["id"] + "." for r in tree["nodes"] if r["role"]=="group" and r["name"]==zone and r["visible"]]
+            need(len(groups)==1, "original-initialization-region")
+            return [r for r in tree["nodes"] if r["id"].startswith(groups[0]) and r["visible"]]
+
+        def enabled(label):
+            return any(r["role"]=="button" and r["name"]==label and r["enabled"] for r in read_region())
+
+        def run_state(predicate, stage, timeout=55):
+            next_read = time.monotonic()+3
+            def observe():
+                nonlocal next_read
+                nodes = read_region()
+                if predicate(nodes):
+                    return True
+                if time.monotonic()>=next_read and any(r["role"]=="button" and r["name"]==check and r["enabled"] for r in nodes):
+                    ui.click(check,category="button",region=zone)
+                    next_read = time.monotonic()+5
+                return False
+            until(observe,timeout,"initialization-" + stage)
+
+        def seen(nodes, label):
+            return any((label in r["name"] or label in r["text"]) for r in nodes if r["role"] in {"heading","statictext"})
+
+        def begin():
+            until(lambda: enabled(start),22,"initialization-review-precondition")
+            ui.click(start,category="button",region=zone)
+
+        def review():
+            run_state(lambda rows: seen(rows,"Complete local file plan") and
+                      any(r["role"]=="button" and r["name"]==confirm for r in rows),"exact-preview")
+            labels = {r["name"] or r["text"] for r in read_region()}
+            need(all(str(path) in labels for path in target) and not enabled(confirm),
+                 "missing-reviewed-inventory-or-unapproved-apply")
+
+        def apply_and_read(label):
+            ui.click(consent,category="checkbox",region=zone)
+            ui.click(confirm,category="button",region=zone)
+            run_state(lambda rows: seen(rows,label),"confirmed-result")
+
+        ui.edit("Toolkit repository (owner/repo)",repo)
+        ui.edit("Full toolkit commit (40 hexadecimal characters)",pin[:7])
+        begin()
+        run_state(lambda rows: seen(rows,"Native finality: settled") and not enabled(confirm),"invalid-pin-terminal")
+        need(source_state()==baseline,"invalid-pin-mutated-fixture")
+        facts["shortPinRefusedBeforeAnyWrite"] = True
+        save()
+        ui.edit("Full toolkit commit (40 hexadecimal characters)",pin)
+        begin()
+        review()
+        need(source_state()==baseline,"review-alone-wrote-files")
+        ui.click("Cancel review",category="button",region=zone)
+        run_state(lambda rows: enabled(start) and not enabled(confirm),"cancelled-original-review")
+        need(source_state()==baseline,"cancelled-initialization-wrote-files")
+        facts["reviewCancellationKeptOriginalFiles"] = True
+        save()
+        begin()
+        review()
+        apply_and_read("Initialization confirmed.")
+        result = source_state()
+        need(set(result)==set(baseline)|set(target) and all((project / path).read_bytes()==data for path,data in target.items())
+             and all(result[path]==value for path,value in baseline.items() if path not in target)
+             and sentinel.stat().st_ino==sentinel_identity, "created-files-did-not-match-reviewed-exact-bytes")
+        facts["exactConfigCallersMetadataAndIgnoreReadback"] = {str(path):result[path][0] for path in sorted(target)}
+        save()
+        begin()
+        review()
+        apply_and_read("All target files already matched and were preserved.")
+        need(source_state()==result,"no-op-replaced-file-bytes-or-inode")
+        facts["noOpKeepsAllFileIdentities"] = True
+        save()
+        caller = next(path for path in target if path.as_posix().startswith(".github/workflows/"))
+        with (project / caller).open("ab") as stream:
+            stream.write(b"\n# Preserved disposable customization.\n")
+        customized = source_state()
+        begin()
+        run_state(lambda rows: seen(rows,refused),"existing-customized-caller-conflict")
+        need(not enabled(confirm) and source_state()==customized,"conflict-overwrote-untouched-or-customized-file")
+        facts["customizedCallerRefusedWithoutChanges"] = True
+
     def git_nodes(region, name, role, *, enabled=False):
         tree = ui.command("tree.snapshot", limit=800)
         containers = [row for row in tree["nodes"] if row["role"] == "group" and row["name"] == region and row["visible"]]
@@ -2499,6 +2619,7 @@ if action == "read", label == "Keep reviewing" {
             "git-index": ("git-index-review-stage-unstage", git_observation),
             "git-commit": ("git-local-review-cancel-and-commit", git_observation),
             "git-branches": ("read-create-rename-switch-exact-local-branches", git_branches),
+            "release-initialization": ("initialize-exact-release-files-cancel-repeat-and-refuse-conflict", release_initialization),
             "git-init": ("never-adopt-existing-git-and-initialize-exact-empty-project", git_initialize),
             "git-stale-stage": ("refuse-changed-reviewed-file-preserve-existing-index", git_observation),
             "vault-restart-stable": ("vault-restart-reassess", vault_journey),
