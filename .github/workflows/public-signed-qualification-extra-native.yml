@@ -1,4 +1,4 @@
-name: Exact signed Desktop reviewed settings and saved values through Search
+name: Exact signed Desktop reviewed configuration save and unchanged second Apply
 on:
   push:
     branches: [verify/exact-0213-feature-coverage]
@@ -84,7 +84,7 @@ jobs:
           test -z "${GH_TOKEN:-}"
           file=desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
           overlay=../sandbox/verification/qualification-extra-native-suite.swift
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '513adfa74bdf9a57b8ab0ea22339cebce7351df60003f97a126329f46bf914ff' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '21e2fd062a42c7614c40c9afdd67120240587eca584b2e10f9e3ffad5d1f122d' ]]
           cp "$overlay" "$file"
           [[ $(git diff --name-only) == "$file" ]]
           git diff --check

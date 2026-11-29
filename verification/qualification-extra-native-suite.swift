@@ -6837,6 +6837,20 @@ final class NormalAppUITests: XCTestCase {
             }
             try fixture.assertUnchanged()
         }
+        try stage("fresh-config-noop-review") {
+            try press(renderer, "Review & save…", renderer: renderer, failures: Self.configurationFailures, timeout: 24)
+            _ = try waitElement(review.buttons.matching(identifier: "Review no-op confirmation"), in: review,
+                                enabled: true, timeout: 30, failures: Self.configurationFailures)
+            try inventory(review, caption: "Exact native destination inventory", paths: ["release/mobile-release.json", ".gitignore"])
+            try fixture.assertUnchanged()
+            try press(review, "Review no-op confirmation", renderer: renderer)
+            try confirmedDialog(renderer, title: "Confirm the no-op plan?", action: "Confirm no-op plan",
+                                checkbox: "I reviewed this exact inventory and understand that cancellation may be too late after Apply.")
+        }
+        try stage("fresh-config-noop-settled") {
+            try freshExactHeading("No changes needed", in: renderer)
+            try fixture.assertUnchanged()
+        }
         try qualificationShellQuit(app, window)
         try stage("fresh-config-post-quit-custody") {
             try fixture.assertUnchanged()
