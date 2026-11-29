@@ -83,6 +83,12 @@ def exercise():
     known_refusals.update({"lacks native entitlement": "ax-trust-missing", "lost its foreground process": "ax-owner-lost",
                            "original ax focused window unavailable": "ax-window-missing", "window title differed": "ax-window-title",
                            "heading identity is ambiguous": "ax-heading-ambiguous", "ax window scan exceeds": "ax-size-bound"})
+    known_refusals.update({
+        "expected native heading": "xctest-heading-missing",
+        "native heading multiplicity": "xctest-heading-ambiguous",
+        "expected heading description": "xctest-heading-caption-missing",
+        "heading changed before bound readback": "xctest-heading-replaced",
+    })
     result["xctestExactHeadingReads"] = len(re.findall(r"(?m)^MRK_QUALIFICATION_XCTEST_HEADING=exact$", text))
     result["nativeUniqueHeadingReads"] = len(re.findall(r"(?m)^MRK_QUALIFICATION_AX_HEADING=unique$", text))
     lowered = text.lower()

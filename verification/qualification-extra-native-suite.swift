@@ -6724,6 +6724,7 @@ final class NormalAppUITests: XCTestCase {
         try require(original.isHittable, "original sidebar item did not become hit-testable")
         original.click()
         let descriptions = [
+            "Overview": "Prepare a local build, one clear step at a time.",
             "Recover work": "If a task stopped part-way, find out what actually happened before you try again. Nothing here repeats or undoes a step on its own.",
             "GitHub": "Connect your account, set up release workflows and see past runs. Each file change and online action asks for your approval. Nothing is published automatically.",
             "Build files": "Open a built app package or a folder of release results to see what it contains. Inspecting a file does not change or upload it."
@@ -6737,10 +6738,10 @@ final class NormalAppUITests: XCTestCase {
         let fixture = try qualificationOpenFixture(window, renderer)
         let originalName = URL(fileURLWithPath: fixture.projectPath).lastPathComponent
         let routes = [
+            ("overview", "Overview", originalName),
             ("recover-work", "Recover work", "Check interrupted work safely"),
             ("automation", "Automation", "Let a command-line tool help"),
             ("build-files", "Build files", "Inspect a build"),
-            ("overview", "Overview", originalName),
             ("build-release", "Build & release", "Build and release your app"),
             ("store-listing", "Store listing", "Write your Store listing"),
             ("signing", "Signing & accounts", "Signing and Store accounts"),
