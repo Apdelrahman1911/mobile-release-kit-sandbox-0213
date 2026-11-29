@@ -2361,22 +2361,22 @@
 +                connect.click()
 +            }
 +        }
-+        let controls = try waitElement(named(renderer, "Local Git changes"), in: renderer)
++        let changes = try waitElement(named(renderer, "Local Git changes"), in: renderer)
 +        let reader = try waitElement(named(renderer, "Local Git read status"), in: renderer)
-+        let writer = try waitElement(named(controls, "Local Git action status"), in: controls)
++        let writer = try waitElement(named(changes, "Local Git action status"), in: changes)
 +
 +        @MainActor func selectTracked(_ expected: String) throws {
-+            try press(controls, "Refresh changes", renderer: renderer, timeout: 22)
++            try press(changes, "Refresh changes", renderer: renderer, timeout: 22)
 +            try freshExactHeading("Local Git read finished", in: reader)
-+            try freshExactHeading(expected, in: controls)
-+            let box = try waitElement(controls.checkBoxes.matching(identifier: "Select " + relative),
-+                                      in: controls, enabled: true)
++            try freshExactHeading(expected, in: changes)
++            let box = try waitElement(changes.checkBoxes.matching(identifier: "Select " + relative),
++                                      in: changes, enabled: true)
 +            let checked = (box.value as? String) == "1" || box.value as? NSNumber == NSNumber(value: 1)
 +            if !checked { try batchSelectConsent(box, renderer: renderer) }
 +        }
 +        @MainActor func openReview(_ name: String, apply: String) throws -> (XCUIElement, XCUIElement, XCUIElement) {
-+            try press(controls, name, renderer: renderer, timeout: 24)
-+            let review = try waitElement(named(controls, "Review local Git change"), in: controls, timeout: 30)
++            try press(changes, name, renderer: renderer, timeout: 24)
++            let review = try waitElement(named(changes, "Review local Git change"), in: changes, timeout: 30)
 +            try freshExactHeading(relative, in: review)
 +            let action = try waitElement(review.buttons.matching(identifier: apply), in: review)
 +            let consent = try waitElement(review.checkBoxes, in: review, enabled: true)
@@ -2412,12 +2412,12 @@
 +        }
 +        try stage("batch-git-commit-cancel-and-submit") {
 +            try selectTracked("1 changed · 0 staged")
-+            let (_, stage, stageConsent) = try openReview("Review files to stage", apply: "Stage these files")
-+            try applyReview(stage, consent: stageConsent, result: "Selected files staged")
++            let (_, stageAction, stageConsent) = try openReview("Review files to stage", apply: "Stage these files")
++            try applyReview(stageAction, consent: stageConsent, result: "Selected files staged")
 +            try selectTracked("0 changed · 1 staged")
-+            try replace(field(controls, "Commit message", multiline: true), with: "Disposable verified commit", renderer: renderer)
-+            try replace(field(controls, "Author name"), with: "Release Fixture", renderer: renderer)
-+            try replace(field(controls, "Author email"), with: "fixture@example.invalid", renderer: renderer)
++            try replace(field(changes, "Commit message", multiline: true), with: "Disposable verified commit", renderer: renderer)
++            try replace(field(changes, "Author name"), with: "Release Fixture", renderer: renderer)
++            try replace(field(changes, "Author email"), with: "fixture@example.invalid", renderer: renderer)
 +            let (review, _, _) = try openReview("Review complete commit", apply: "Create this local commit")
 +            try press(writer, "Close review, keep draft", renderer: renderer)
 +            try waitGone(review)

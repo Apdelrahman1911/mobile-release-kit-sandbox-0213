@@ -69,10 +69,11 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
-    "workspace": {"picker", "config-save", "config-rollback", "listing-copy", "initialization"},
-    "local-operations": {"git-writes", "artifact-inspection", "version-recovery"},
+    "workspace": {"switch-drafts", "new-draft", "metadata-title", "listing-copy", "initialization-pins", "initialization"},
+    "local-operations": {"cli-grant", "cli-prepare", "local-git", "git-writes", "git-index-commit",
+                         "artifact-inspection", "saved-release-evidence"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
-    "isolated-vault": {"idle-recovery", "vault-records"},
+    "isolated-vault": {"idle-recovery", "vault-discard", "vault-records"},
 }
 
 SYNC_FAILURES = {
