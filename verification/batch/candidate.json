@@ -1,10 +1,10 @@
 {
-  "sourceCommit": "40cb526bab5fa275cf1cfa87240af809ec421e7c",
-  "sourceTree": "daa61b81d28558607705bcac1cc85196bae3cff3",
-  "buildRun": "46160214009",
-  "carrierRun": "46172133517",
+  "sourceCommit": "c1c5af9ace667778812136dd8f2fe0bb3324469f",
+  "sourceTree": "abc9e6a2a0c2b9fa4e66d0e03ccb88558df43105",
+  "buildRun": "46239262390",
+  "carrierRun": "46254524470",
   "carrierAttempt": "1",
   "nativeHarnessBase": "c1c5af9ace667778812136dd8f2fe0bb3324469f",
-  "nativeOverlaySha256": "5fa3a96813340d2232200c3087a97c53995c8fdb852feb14c2559e349406a7ae",
-  "batchScope": "extension"
+  "nativeOverlaySha256": "d2a495063499549bdea89b4313084f0a383eebea27feffcf71f4406abffc87a4",
+  "batchScope": "full"
 }

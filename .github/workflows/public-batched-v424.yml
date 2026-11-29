@@ -11,7 +11,7 @@ permissions:
   attestations: read
 
 concurrency:
-  group: macos-release-ui-40cb526bab5fa275cf1cfa87240af809ec421e7c-v424-workspace-batch
+  group: macos-release-ui-c1c5af9ace667778812136dd8f2fe0bb3324469f-v424-workspace-batch
   cancel-in-progress: false
 
 jobs:
@@ -29,9 +29,9 @@ jobs:
         id: admit
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          RELEASE_SOURCE: 40cb526bab5fa275cf1cfa87240af809ec421e7c
-          BUILD_RUN: 46160214009
-          CARRIER_RUN: 46172133517
+          RELEASE_SOURCE: c1c5af9ace667778812136dd8f2fe0bb3324469f
+          BUILD_RUN: 46239262390
+          CARRIER_RUN: 46254524470
           CARRIER_ATTEMPT: 1
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -44,12 +44,12 @@ jobs:
           [[ "$CARRIER_ATTEMPT" =~ ^[1-9][0-9]{0,5}$ ]]
           [[ ! -e "/Library/Application Support/MobileReleaseKit" && ! -e "$HOME/Library/Application Support/dev.mobile-release-kit.desktop" ]]
           source_tree="$(gh api "repos/Apdelrahman1911/mobile-release-kit/git/commits/$RELEASE_SOURCE" --jq .tree.sha)"
-          [[ "$source_tree" == "daa61b81d28558607705bcac1cc85196bae3cff3" ]]
+          [[ "$source_tree" == "abc9e6a2a0c2b9fa4e66d0e03ccb88558df43105" ]]
           printf 'release-tree=%s\n' "$source_tree" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Apdelrahman1911/mobile-release-kit
-          ref: 40cb526bab5fa275cf1cfa87240af809ec421e7c
+          ref: c1c5af9ace667778812136dd8f2fe0bb3324469f
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,9 +68,9 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           repository: Apdelrahman1911/mobile-release-kit
-          run-id: 46172133517
+          run-id: 46254524470
           github-token: ${{ github.token }}
-          name: macos-release-frozen-40cb526bab5fa275cf1cfa87240af809ec421e7c-46172133517-1
+          name: macos-release-frozen-c1c5af9ace667778812136dd8f2fe0bb3324469f-46254524470-1
           path: ${{ runner.temp }}/signed-ui-media
       - name: Admit the exact v4.2.4 consumer harness
         run: |
@@ -80,9 +80,9 @@ jobs:
           cp "$overlay" desktop/tools/macos_release_ui.py
       - name: Bind assets and attestations and install the exact signed DMG
         env:
-          BUILD_RUN: 46160214009
-          RELEASE_SOURCE: 40cb526bab5fa275cf1cfa87240af809ec421e7c
-          CARRIER_RUN: 46172133517
+          BUILD_RUN: 46239262390
+          RELEASE_SOURCE: c1c5af9ace667778812136dd8f2fe0bb3324469f
+          CARRIER_RUN: 46254524470
           CARRIER_ATTEMPT: 1
           RELEASE_TREE: ${{ steps.admit.outputs.release-tree }}
           GH_TOKEN: ${{ github.token }}
@@ -107,9 +107,33 @@ jobs:
               --source-digest "$RELEASE_SOURCE" --deny-self-hosted-runners \
               --signer-workflow "Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-macos-installed.yml"
           done
-          jq -e --arg install "811ca929b14d2091d0207affa5f09f068132b9321c3e045ac35d4d92f29c188a" --arg remove "ea457ab394792cd3a4fdc839bcd8bc163d8fcb07875518551764bb44f865c330" '
-            .packages["Install.pkg"].sha256 == $install and .packages["Remove.pkg"].sha256 == $remove
-          ' "$media/RELEASE-MANIFEST.json" > /dev/null
+          WORK_FOR_MEDIA_PROOF="$work" python -I -B - <<'PY_INSPECT_FROZEN'
+          import json
+          import os
+          from pathlib import Path
+          import runpy
+
+          work = Path(os.environ['WORK_FOR_MEDIA_PROOF'])
+          media = Path(os.environ['RUNNER_TEMP']) / 'signed-ui-media'
+          release = runpy.run_path('desktop/tools/macos_release_media.py')
+          manifest = release['verify_frozen'](media, os.environ['RELEASE_SOURCE'], os.environ['RELEASE_TREE'],
+                                              os.environ['BUILD_RUN'], os.environ['CARRIER_RUN'])
+          if manifest['packages']['Install.pkg']['sha256'] != '89bd2ac605936a9eaeb660cb0dd151ccf526d281407449a7d9cdf82a47d62ce3':
+              raise RuntimeError('Frozen Install differs from the protected signed producer and original Installer receipt')
+          names = release['image_names'](manifest['version'])
+          inspected = {}
+          for role, name in zip(('Install', 'Remove'), names, strict=True):
+              result = release['inspect_image'](media / name, role)
+              if result[0] != manifest['images'][name] or result[1] != manifest['packages'][role + '.pkg']:
+                  raise RuntimeError('Mounted package differs from the exact attested release manifest')
+              inspected[role] = result
+          release['package_identities'](inspected['Install'], inspected['Remove'],
+              source=manifest['sourceCommit'], release=manifest['release'], version=manifest['version'])
+          proof = dict(verifiedManifest=manifest, readOnlyInspection=True, signaturesGatekeeperAndStaplesVerified=True,
+                       allFourAssetAttestationsVerified=True, githubRun=os.environ['GITHUB_RUN_ID'],
+                       githubAttempt=os.environ['GITHUB_RUN_ATTEMPT'])
+          (work / 'evidence/VERIFIED-FROZEN-MEDIA.json').write_text(json.dumps(proof, indent=2) + '\n')
+          PY_INSPECT_FROZEN
           unset GH_TOKEN
           python -I -B desktop/tools/macos_release_ui.py install "$media" "$work" --suite "$MRK_UI_SUITE"
       - name: Launch the signed app before connecting the UI driver
@@ -192,5 +216,6 @@ jobs:
             ${{ env.MRK_UI_WORK }}/evidence/INSTALLED.json
             ${{ env.MRK_UI_WORK }}/evidence/trace.jsonl
             ${{ env.MRK_UI_WORK }}/evidence/HARNESS.json
+            ${{ env.MRK_UI_WORK }}/evidence/VERIFIED-FROZEN-MEDIA.json
           if-no-files-found: error
           retention-days: 30

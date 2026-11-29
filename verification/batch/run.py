@@ -30,6 +30,7 @@ GROUPS = {
         ("project-paths", "testSyntheticProjectPathFields", ["W06", "W13", "M01"]),
     ],
     "local-operations": [
+        ("window-lifecycle", "testQualifiedOriginalWindowLifecycle", ["W02"]),
         ("menus", "testQualifiedShellMenus", ["W04"]),
         ("guidance", "testQualifiedCurrentGuidance", ["W03", "W17"]),
         ("inventory", "testQualificationInstallationInventory", ["I16"]),
@@ -83,6 +84,14 @@ EXTENSION_CASES = {
 
 SYNC_FAILURES = {
     "consent-native-ack-missing": "native consent acknowledgement did not change after the original checkbox action",
+    "appkit-unavailable": "original AppKit accessibility action is unavailable",
+    "appkit-focus-lost": "the original app must have foreground for an accessibility action",
+    "appkit-window-unavailable": "no original AppKit focused window",
+    "appkit-checkbox-missing": "the exact original AppKit checkbox is missing, disabled, or ambiguous",
+    "appkit-press-refused": "the original AppKit checkbox did not accept AXPress",
+    "synthetic-paste-clipboard-busy": "disposable synthetic paste requires an empty clipboard",
+    "synthetic-paste-not-settled": "the exact synthetic paste did not settle",
+    "source-invalid-picker-not-retained": "native invalid folder probe did not retain its Cancel",
     "original-expectation-not-met": "typed synthetic field did not retain its exact value",
     "heading-absent": "XCTest could not read the expected native heading",
     "heading-multiple": "XCTest native heading multiplicity is unexpected",
@@ -97,7 +106,7 @@ SYNC_FAILURES = {
 XCODE = "/usr/bin/xcodebuild"
 TEST_PREFIX = "MRKNormalAppUITests/NormalAppUITests/"
 PRODUCT_PROCESSES = r"[/](mrk-macos-entry|mobile-release-kit-desktop|mrk-desktop-core)( |$)"
-CONTROL_STAGES = re.compile(r"(?m)^MRK_BATCH_CONTROL=([a-z-]{1,32})$")
+CONTROL_STAGES = re.compile(r"(?m)^MRK_BATCH_CONTROL=([a-z-]{1,36})$")
 STAGES = re.compile(r"(?m)^MRK_NORMAL_PROJECT_STAGE=([a-z0-9-]{1,70});result=(started|passed|failed)")
 CHECKS = re.compile(r"(?m)^MRK_NORMAL_WAIT=v1;line=(\d{1,5});waiter=(completed|timed-out|other);matches=([0-5]);failures=([0-5]);nonAtomic=1$")
 
@@ -194,7 +203,7 @@ def execute_case(case, env, xctestrun, work, result_dir, identity):
         elif ident in ("switch-drafts", "new-draft"):
             verify = workspace_fixture(work, env, result, blank=ident == "new-draft")
         album = work / f"{ident}.xcresult"
-        limit = 440 if ident == "vault-discard" else 300
+        limit = 300
         if ident == "ios-archive":
             env.pop("TEST_RUNNER_MRK_NORMAL_UI_CURRENT_ORDINARY")
             env["TEST_RUNNER_MRK_NORMAL_UI_CURRENT_IOS_TOOLS"] = "current-candidate-ios-tools-only-v1"
