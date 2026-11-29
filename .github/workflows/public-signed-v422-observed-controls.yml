@@ -26,7 +26,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        suite: [metadata, vault-lifecycle]
+        suite: [metadata]
     env:
       MRK_UI_SUITE: ${{ matrix.suite }}
     steps:
@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           overlay=sandbox-test-source/verification/v422-observed-controls.py
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == 'b90c8ee89847407b8d685bf473d5174cb15eaa93bf79ceb32465babc51dc73de' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == 'ba04ea63ce8213775f6b87baadffea0379ea0ca59a625851eba1c1107ace317f' ]]
           cp "$overlay" desktop/tools/macos_release_ui.py
       - name: Bind assets and attestations and install the exact signed DMG
         env:

@@ -752,10 +752,14 @@ def observe(work, action, media, suite):
             return ui.node("App title", category="textarea")[1]["text"]
 
         def edit_title(text):
-            ui.click("App title", category="textarea")
-            ui.keys("command", "a")
-            ui.command("text.insert", text=text)
-            need(title() == text, "exact-metadata-title-draft")
+            selector = ui.selector("App title", category="textarea", enabled=True)
+            reference, field = ui.reveal("App title", category="textarea", enabled=True, actionable=True)
+            ui.command("text.replace", text=text, id=field["id"], snapshot_id=reference,
+                       verify_focus=True, settle="fast", settle_timeout_ms=2000, return_diff=True)
+            updated = ui.command("element.wait", selector=selector, state="present",
+                                 expected={"value": text}, timeout_ms=10000)
+            _, draft = ui.original_node("exact metadata title draft", updated)
+            need(draft["text"] == text, "exact-metadata-title-draft")
 
         initial = (project / METADATA_TITLE).read_text()
         replacement = "Fixture public UI title"
