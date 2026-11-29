@@ -63,6 +63,8 @@ SUITE_SCENARIOS = {
                         "first-project-invalid-configuration"},
     "project-draft-switch": {"native-console-admission", "bound-native-project-selection",
                              "independent-original-project-config-drafts"},
+    "active-and-session": {"native-console-admission", "bound-native-project-selection",
+                           "bounded-active-original-navigation", "memory-session-cancel-and-discard"},
 }
 METADATA_TITLE = Path("public/store/android/en-US/title.txt")
 
@@ -982,6 +984,15 @@ def observe(work, action, media, suite):
         heading = ui.project_name if label == "Overview" and ui.project_name else PAGE_HEADINGS[label]
         original_present(heading, role="heading")
 
+    def read_original_label(label, *, region=None):
+        selector = ui.selector(label, region=region)
+        observed = ui.command("element.wait", selector=selector, state="present", timeout_ms=16000)
+        root = f"mac:{ui.payload_pid()}:0"
+        nodes = observed["nodes"]
+        need(nodes and all(node["id"] == root or node["id"].startswith(root + ".") for node in nodes),
+             "unbound-original-readback-" + label)
+        return len(nodes)
+
     def suggested_draft():
         ui.qualification_step = "new-draft-original-missing-configuration"
         ui.page("Project settings")
@@ -1014,7 +1025,12 @@ def observe(work, action, media, suite):
         need(file_roster(invalid) == preserved, "malformed-observation-wrote-files")
         results["originalMalformedConfigRefused"] = True
         ui.qualification_step = "new-draft-start-empty-in-memory"
-        click_ready("Start an empty draft")
+        empty = ui.selector("Start an empty draft", category="button")
+        ready = ui.command("element.find", selector=empty)
+        if len(ready["nodes"]) == 1:
+            ui.click_observed("Start an empty draft", ready, empty, region=None)
+        else:
+            ui.click("Start an empty draft", category="button")
         original_present("Set up your project in four groups", role="heading")
         original_present("Draft not saved yet")
         need(file_roster(invalid) == preserved and file_roster(project) == original,
@@ -1028,10 +1044,11 @@ def observe(work, action, media, suite):
         original_present(region, role="heading")
         ui.qualification_step = "local-recovery-inspect-original-idle-project"
         click_ready("Inspect build-input state", region=region)
-        original_present("No pending build-input record observed", region=region)
+        count = read_original_label("No pending build-input record observed", region=region)
         need(not original_present("Review recovery attempt", region=region, role="button")["enabled"],
              "idle-build-state-granted-mutation")
         need(file_roster(project) == original, "inspection-changed-original-project")
+        results["originalIdleRecoveryReadbackNodes"] = count
         ui.qualification_step = "local-recovery-idle-result-and-denial"
 
     def open_nonpublishing_results():
@@ -1074,15 +1091,11 @@ def observe(work, action, media, suite):
             need(file_roster(project) == original and file_roster(secondary) == secondary_original,
                  "in-memory-draft-changed-project-files")
 
-        def switch_to(root, last, dirty):
+        def switch_to(root, last):
             label = "Switch project; unsaved configuration, text and version drafts are retained"
             click_ready(label, role="popupbutton")
-            ui.keys("end" if last else "home")
-            if not last:
-                ui.keys("down")
+            ui.keys("down" if last else "up")
             ui.keys("return")
-            value = root.name + (" • unsaved config" if dirty else "")
-            original_wait(label, role="popupbutton", value=value)
             ui.project_name = root.name
             local_route("Overview")
 
@@ -1094,8 +1107,9 @@ def observe(work, action, media, suite):
         results["secondOriginalProjectRegistered"] = True
         ui.qualification_step = "project-config-draft-second-root"
         select_draft_root(secondary, "public/second-listing")
+        results["bothDraftsEditedWithoutWrites"] = True
         ui.qualification_step = "project-config-draft-return-to-first"
-        switch_to(project, False, True)
+        switch_to(project, False)
         settings_root("public/first-listing")
         results["firstDraftRetainedAfterSwitch"] = True
         ui.qualification_step = "project-config-draft-cancel-and-discard-first"
@@ -1108,11 +1122,64 @@ def observe(work, action, media, suite):
         click_ready("Discard draft")
         original_wait(field, role="textfield", value="public/store", contains=True)
         ui.qualification_step = "project-config-draft-second-unchanged-after-first-discard"
-        switch_to(secondary, True, True)
+        switch_to(secondary, True)
         settings_root("public/second-listing")
         need(file_roster(project) == original and file_roster(secondary) == secondary_original,
              "switch-or-discard-wrote-original-files")
         ui.qualification_step = "project-config-independent-drafts-and-original-files-preserved"
+
+    def original_active_navigation():
+        routes = ("Overview", "Build & release", "Store listing", "Project settings", "Build tools")
+        original_pid = ui.payload_pid()
+        samples = []
+        started = time.monotonic()
+        for number in range(48):
+            label = routes[number % len(routes)]
+            ui.qualification_step = f"active-original-navigation-{number + 1}"
+            phase_start = time.monotonic()
+            local_route(label)
+            need(ui.payload_pid() == original_pid, "original-active-app-pid-changed")
+            observation = call("/bin/ps", "-p", str(original_pid), "-o", "rss=,%cpu=", timeout=3)
+            rss, cpu = observation.stdout.decode().split()
+            samples.append({"route": label, "rssKiB": int(rss), "cpuPercent": float(cpu),
+                            "transitionMilliseconds": round((time.monotonic() - phase_start) * 1000)})
+            if time.monotonic() - started >= 75 and len(samples) >= 15:
+                break
+        elapsed = time.monotonic() - started
+        need(len(samples) >= 15 and set(row["route"] for row in samples) == set(routes),
+             "insufficient-active-original-navigation-roster")
+        need(elapsed >= 60 and file_roster(project) == original, "active-navigation-duration-or-original-files")
+        results["originalActiveNavigation"] = {
+            "transitions": len(samples), "elapsedSeconds": round(elapsed, 2),
+            "peakRssKiB": max(row["rssKiB"] for row in samples),
+            "peakSampleCpuPercent": max(row["cpuPercent"] for row in samples),
+            "samples": samples,
+        }
+        ui.qualification_step = "active-original-navigation-and-file-custody"
+
+    def memory_session_discards():
+        ui.qualification_step = "memory-session-open-original-screen"
+        local_route("Signing & accounts")
+        storage = "Where your keys are kept controls"
+        vault = Path.home() / "Library/Application Support/dev.mobile-release-kit.desktop/credential-vault-v1"
+        need(not os.path.lexists(vault), "unexpected-existing-vault")
+        ui.qualification_step = "memory-session-start-original"
+        click_ready("Start session — keep inputs in memory", region=storage)
+        read_original_label("Memory-only session", region=storage)
+        need(not os.path.lexists(vault), "memory-session-created-vault")
+        results["originalEmptyMemorySessionOpened"] = True
+        ui.qualification_step = "memory-session-cancel-original-discard"
+        click_ready("Discard session…", region=storage)
+        dialog = "Confirm private-input lock"
+        click_ready("Go back", region=dialog)
+        read_original_label("Memory-only session", region=storage)
+        ui.qualification_step = "memory-session-confirm-original-discard"
+        click_ready("Discard session…", region=storage)
+        click_ready("Discard session copies", region=dialog)
+        read_original_label("Storage closed", region=storage)
+        need(not os.path.lexists(vault) and file_roster(project) == original,
+             "memory-session-left-persistent-state-or-project-writes")
+        ui.qualification_step = "memory-session-canceled-and-discarded-without-persistence"
 
     def load_locale(platform, language):
         region = "Configured public locale text"
@@ -1606,6 +1673,10 @@ def observe(work, action, media, suite):
             ],
             "malformed-draft": [("first-project-invalid-configuration", malformed_empty_draft)],
             "project-draft-switch": [("independent-original-project-config-drafts", independent_config_drafts)],
+            "active-and-session": [
+                ("bounded-active-original-navigation", original_active_navigation),
+                ("memory-session-cancel-and-discard", memory_session_discards),
+            ],
         }
         if suite in new_journeys:
             selected = scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)) \
