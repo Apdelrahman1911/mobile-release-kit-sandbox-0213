@@ -2,6 +2,11 @@ name: Frozen Core signing and IPA reimport
 
 on:
   workflow_dispatch:
+    inputs:
+      lane:
+        type: choice
+        options: [all, installed-only]
+        default: all
 
 permissions:
   contents: read
@@ -22,7 +27,7 @@ env:
 jobs:
   signed-archive:
     if: >-
-      github.event_name == 'workflow_dispatch' && github.repository_id == '1474053971' &&
+      inputs.lane != 'installed-only' && github.event_name == 'workflow_dispatch' && github.repository_id == '1474053971' &&
       github.event.repository.private == false && github.ref == 'refs/heads/main' &&
       github.actor_id == '104788132' && github.triggering_actor == 'Apdelrahman1911' &&
       github.sha == github.workflow_sha
@@ -233,7 +238,7 @@ jobs:
           python3 -I -B desktop/tools/macos_release_ui.py install "$RUNNER_TEMP/asc-exact-media" "$work" --suite workspace
           jq -e --arg source "$TOOLING_SHA" --arg package "$INSTALL_SHA"             '.sourceCommit == $source and .packageSha256 == $package and .nativeSignaturesVerified == true'             "$work/evidence/INSTALLED.json" > /dev/null
           patch="$GITHUB_WORKSPACE/ios/AppleStoreJourneys.patch"
-          [[ $(shasum -a 256 "$patch" | cut -f1 -d' ') == 5753ada0e836ad3ad7095a176e91b4f3ad8ff30de422be26c5655a7e3d18186a ]]
+          [[ $(shasum -a 256 "$patch" | cut -f1 -d' ') == 203ac7641a41d0685dc944c9a9f8136b2633deeca0dea3d9bbc97023d568cce0 ]]
           git apply --check "$patch"
           git apply "$patch"
           [[ $(git diff --name-only) == desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift ]]
@@ -294,12 +299,15 @@ jobs:
           content = trace.read_text(errors="replace")
           steps = ("asc-sandbox-project","asc-private-keep-and-assign","asc-read-only-consent","asc-session-discard-and-quit")
           stages = {stage: stage in content for stage in steps}
+          diagnostic = re.findall(r"(?m)^MRK_NORMAL_PROJECT_STAGE=([a-z-]{3,55});result=(started|passed|failed);epochMillis=[0-9]{10,16}(?:;laterStages=not-run)?$", content)
+          failures = sorted(set(int(n) for n in re.findall(r"NormalAppUITests\.swift:([0-9]{2,5}):\s+(?:error|failed)", content)))[:16]
+
           returned = int(os.environ["MRK_ASC_RETURN"])
           same = before.read_bytes() == after.read_bytes()
           passed = returned == 0 and same and bool(re.search(r"(?m)^Test Case .+testTargetedASCBundleRead\]' passed ", content))
           work = Path(os.environ["MRK_ASC_WORK"])
           bound = json.loads((work / "evidence/INSTALLED.json").read_bytes())
-          bound.update(testPassed=passed, xctestReturn=returned, sameProjectBytes=same, observedStages=stages)
+          bound.update(testPassed=passed, xctestReturn=returned, sameProjectBytes=same, observedStages=stages, stageTrace=diagnostic[-24:], failureLines=failures)
           out = work / "evidence/ASC-INSTALLED.json"
           out.write_text(json.dumps(bound,sort_keys=True)+"\n")
           print(out.read_text(), end="")
@@ -413,6 +421,9 @@ jobs:
           steps = ("signed-ios-sandbox-project","signed-ios-assign-original-inputs","signed-ios-consent-and-build",
                    "signed-ios-genuine-and-altered-reimport","signed-ios-quit")
           stages = {stage: stage in content for stage in steps}
+          diagnostic = re.findall(r"(?m)^MRK_NORMAL_PROJECT_STAGE=([a-z-]{3,55});result=(started|passed|failed);epochMillis=[0-9]{10,16}(?:;laterStages=not-run)?$", content)
+          failures = sorted(set(int(n) for n in re.findall(r"NormalAppUITests\.swift:([0-9]{2,5}):\s+(?:error|failed)", content)))[:16]
+
           returned = int(os.environ["MRK_SIGNED_IOS_RETURN"])
           clean = (work / "ios-before.txt").read_bytes() == (work / "ios-after.txt").read_bytes()
           passed = returned == 0 and clean and bool(re.search(r"(?m)^Test Case .+testTargetedSignedIOSBuildAndReimport\]' passed ", content))
@@ -423,7 +434,7 @@ jobs:
                   raise SystemExit("no unique original signed IPA")
               with ipas[0].open("rb") as f:
                   install["iosArtifactSha256"] = hashlib.file_digest(f, "sha256").hexdigest()
-          install.update(testPassed=passed, xctestReturn=returned, privateSigningAndPublicProjectStateRestored=clean, observedStages=stages)
+          install.update(testPassed=passed, xctestReturn=returned, privateSigningAndPublicProjectStateRestored=clean, observedStages=stages, stageTrace=diagnostic[-24:], failureLines=failures)
           out = work / "evidence/IOS-INSTALLED.json"
           out.write_text(json.dumps(install,sort_keys=True)+"\n")
           print(out.read_text(), end="")
