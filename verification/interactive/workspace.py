@@ -32,6 +32,18 @@ class SignedWorkspace(UI):
             return None
         return until(read, timeout, "original-content-not-observed-" + label)
 
+    def check_review_box(self, label, *, contains=False):
+        _, control = self.reveal(label, category="checkbox", contains=contains, enabled=True, actionable=True)
+        bounds = control["bounds"]
+        need(bounds["width"] >= 12 and bounds["height"] >= 12, "original-checkbox-bounds-invalid")
+        owner = self.command("tree.snapshot", format="compact", limit=4)["nodes"][0]
+        need(owner["id"] == f"mac:{self.payload_pid()}:0" and owner["role"] == "window",
+             "checkbox-owner-changed-before-input")
+        # WebKit may expose the full wrapping label as the checkbox frame.
+        # Activate the leading glyph inside the verified AX rectangle.
+        self.command("pointer.click", x=bounds["x"] + 8, y=bounds["y"] + min(8, bounds["height"] // 2),
+                     settle="fast", settle_timeout_ms=2000, return_diff=True)
+
     def page(self, title):
         self.click(title, category="button", region="Workspace navigation")
         heading = self.project_name if title == "Overview" and self.project_name else PAGE_HEADINGS[title]
@@ -121,9 +133,8 @@ def initialize(ui, work, source, result, finish):
     ui.image("initialization-original-review")
     need(tree_inventory(project) == before, "project-changed-before-initialization-consent")
     result["untouchedBeforeConsent"] = True
-    ui.click("I reviewed the complete plan above and confirm these local file creations and ignore additions.",
-             category="checkbox")
-    ui.node("Initialize project", category="button", actionable=True, enabled=True)
+    ui.check_review_box("I reviewed the complete plan above and confirm these local file creations and ignore additions.")
+    ui.reveal("Initialize project", category="button", actionable=True, enabled=True)
     result["consentEnabledOriginalAction"] = True
     ui.click("Initialize project", category="button")
     until(lambda: config.is_file() and (project / ".github/workflows/mobile-preflight.yml").is_file(),
@@ -184,8 +195,8 @@ def listing(ui, work, result, finish):
     ui.image("listing-original-review")
     need(not destination.exists(), "image-copied-before-consent")
     result["untouchedBeforeConsent"] = True
-    ui.click("I reviewed every destination, replacement and final order.", category="checkbox", contains=True)
-    ui.node("Confirm local image copy", category="button", actionable=True, enabled=True)
+    ui.check_review_box("I reviewed every destination, replacement and final order.", contains=True)
+    ui.reveal("Confirm local image copy", category="button", actionable=True, enabled=True)
     result["consentEnabledOriginalAction"] = True
     ui.click("Confirm local image copy", category="button")
     until(destination.is_file, 35, "reviewed-image-did-not-appear")
@@ -332,8 +343,8 @@ def main(work, action, mode):
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
         else:
-            record("listing-copy", lambda result: listing(ui, work, result, finish))
             record("initialization", lambda result: initialize(ui, work, source, result, finish))
+            record("listing-copy", lambda result: listing(ui, work, result, finish))
             record("cli-version-prepare-save", lambda result: cli_version(ui, work, result))
     except Exception as error:
         receipt["setupFailure"] = f"{type(error).__name__}: {str(error)[:250]}"

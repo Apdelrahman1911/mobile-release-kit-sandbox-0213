@@ -42,9 +42,12 @@ def branch_mutations(ui, work, result, choose_project, menu):
     def reload():
         ui.click("Refresh changes", category="button", region=changes)
         ui.observe_label("Local Git read finished", role="heading", timeout=55)
-        ui.node("Read local branches", category="button", enabled=True, region=changes)
-        ui.click("Read local branches", category="button", region=changes)
-        ui.observe_label(target, role="statictext", contains=True)
+        selector = {"label": "Read local branches", "role": "button"}
+        if not ui.command("element.find", selector=selector)["nodes"]:
+            ui.click("Local branches", category="disclosuretriangle", contains=True, region=changes)
+        ui.click("Read local branches", category="button")
+        ui.observe_label(target, contains=True)
+
 
     def review(button, action, region=None):
         ui.click(button, category="button", region=region)
@@ -52,24 +55,21 @@ def branch_mutations(ui, work, result, choose_project, menu):
         need(not node["enabled"], "git-action-enabled-before-original-consent")
 
     def approve(checkbox, action, outcome):
-        ui.click(checkbox, category="checkbox", contains=True)
+        ui.check_review_box(checkbox, contains=True)
         ui.node(action, category="button", enabled=True, actionable=True)
         ui.click(action, category="button")
         ui.observe_label(outcome, role="heading", timeout=55)
 
     try:
         go_git()
-        ui.click("Local branches", category="disclosuretriangle", contains=True, region=changes)
-        reload()
         check_original()
-        result["refsReadWithoutChanges"] = True
         # Only the fixture's tracked work changes here. Desktop owns all index writes.
         modified = original_bytes.replace(b"BUILD_NUMBER=1", b"BUILD_NUMBER=3")
         need(modified != original_bytes, "fixture-staging-version-unchanged")
         version.write_bytes(modified)
         ui.click("Refresh changes", category="button", region=changes)
         ui.observe_label("Local Git read finished", role="heading", timeout=55)
-        ui.click("Select public/version.properties", category="checkbox", region=changes)
+        ui.check_review_box("Select public/version.properties")
         review("Review files to stage", "Stage these files", changes)
         ui.click("Close review, keep draft", category="button", region=changes)
         need(observe_git("diff", "--cached", "--name-only") == b"" and version.read_bytes() == modified,
@@ -85,7 +85,7 @@ def branch_mutations(ui, work, result, choose_project, menu):
         ui.observe_label("Local Git read finished", role="heading", timeout=55)
         _, unstage = ui.node("Review files to unstage", category="button", region=changes)
         if not unstage["enabled"]:
-            ui.click("Select public/version.properties", category="checkbox", region=changes)
+            ui.check_review_box("Select public/version.properties")
         review("Review files to unstage", "Unstage these files", changes)
         approve("I reviewed all listed files, including any contents not shown here.", "Unstage these files", "Selected files unstaged")
         need(observe_git("diff", "--cached", "--name-only") == b"" and version.read_bytes() == modified
@@ -95,6 +95,8 @@ def branch_mutations(ui, work, result, choose_project, menu):
         need(observe_git("status", "--porcelain=v1") == b"", "switch-fixture-not-clean")
 
         reload()
+        need(observe_git("for-each-ref", "refs/heads") == original_refs, "read-changed-original-ref-roster")
+        result["refsReadWithoutChanges"] = True
         # The create field is the only same-named input outside the rename section.
         selector = {"label": "New local branch name", "role": "textfield"}
         rename = ui.command("element.find", selector={**selector, "within": {"label": "Rename current local branch"}})
