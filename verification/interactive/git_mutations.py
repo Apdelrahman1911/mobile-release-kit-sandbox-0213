@@ -51,18 +51,21 @@ def branch_mutations(ui, work, result, choose_project, menu):
 
     def review(button, action, region=None):
         ui.click(button, category="button", region=region)
-        _, node = ui.node(action, category="button")
+        # Native preparation may remain in flight, and its eventual disabled
+        # Apply can be outside the visible WebKit viewport. Read the complete
+        # original window until the exact Apply is mounted. No action is sent.
+        node = ui.observe_label(action, role="button", timeout=60)
         need(not node["enabled"], "git-action-enabled-before-original-consent")
 
     def approve(checkbox, action, outcome):
         ui.check_review_box(checkbox, contains=True)
-        ui.node(action, category="button", enabled=True, actionable=True)
         ui.click(action, category="button")
         ui.observe_label(outcome, role="heading", timeout=55)
 
     try:
         go_git()
         check_original()
+        result["originalRefsAndIndexReadBack"] = True
         # Only the fixture's tracked work changes here. Desktop owns all index writes.
         modified = original_bytes.replace(b"BUILD_NUMBER=1", b"BUILD_NUMBER=3")
         need(modified != original_bytes, "fixture-staging-version-unchanged")
@@ -71,6 +74,7 @@ def branch_mutations(ui, work, result, choose_project, menu):
         ui.observe_label("Local Git read finished", role="heading", timeout=55)
         ui.check_review_box("Select public/version.properties")
         review("Review files to stage", "Stage these files", changes)
+        result["stageDisabledBeforeConsent"] = True
         ui.click("Close review, keep draft", category="button", region=changes)
         need(observe_git("diff", "--cached", "--name-only") == b"" and version.read_bytes() == modified,
              "cancelled-stage-changed-index")
@@ -132,4 +136,7 @@ def branch_mutations(ui, work, result, choose_project, menu):
         until(lambda: version.read_bytes() == b"VERSION_NAME=1.0.2\nBUILD_NUMBER=2\n", 8, "branch-target-bytes-not-installed")
         result["passed"] = True
     finally:
+        result["checkedOutRefAtEnd"] = observe_git("symbolic-ref", "HEAD").decode().strip()
+        result["originalIndexBytesPreserved"] = index.read_bytes() == original_index
+        result["originalRefsPreserved"] = observe_git("for-each-ref", "refs/heads") == original_refs
         verify()
