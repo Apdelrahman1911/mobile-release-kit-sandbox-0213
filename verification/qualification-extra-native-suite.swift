@@ -6647,6 +6647,108 @@ final class NormalAppUITests: XCTestCase {
         try press(scope, name, renderer: renderer)
     }
 
+    @MainActor private func freshExactHeading(_ title: String, in renderer: XCUIElement) throws {
+        let query = renderer.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@ OR title == %@", title, title, title))
+        let heading = try waitElement(query, in: renderer, timeout: 22, failures: Self.guidedWorkspaceFailures)
+        let value = try staticTextContent(heading)
+        try require(value == title || heading.label == title, "bound page heading differs")
+    }
+
+    @MainActor private func freshNavigate(_ button: String, heading: String, in renderer: XCUIElement) throws {
+        let nav = try waitElement(named(renderer, "Workspace navigation"), in: renderer, timeout: 14)
+        let original = try waitElement(nav.buttons.matching(identifier: button), in: nav, enabled: true, timeout: 12)
+        try checkOriginalOwners()
+        original.click()
+        try freshExactHeading(heading, in: renderer)
+        try checkOriginalOwners()
+    }
+
+    @MainActor func testQualificationFreshTenRouteReadback() throws {
+        let (app, window, renderer) = try qualificationShellLaunch()
+        let fixture = try qualificationOpenFixture(window, renderer)
+        let originalName = URL(fileURLWithPath: fixture.projectPath).lastPathComponent
+        let routes = [
+            ("recover-work", "Recover work", "Check interrupted work safely"),
+            ("automation", "Automation", "Let a command-line tool help"),
+            ("build-files", "Build files", "Inspect a build"),
+            ("overview", "Overview", originalName),
+            ("build-release", "Build & release", "Build and release your app"),
+            ("store-listing", "Store listing", "Write your Store listing"),
+            ("signing", "Signing & accounts", "Signing and Store accounts"),
+            ("project-settings", "Project settings", "Set up your project"),
+            ("build-tools", "Build tools", "Check your build tools"),
+            ("github", "GitHub", "Connect GitHub"),
+        ]
+        for (id, control, heading) in routes {
+            try stage("fresh-nav-" + id) {
+                try freshNavigate(control, heading: heading, in: renderer)
+                try fixture.assertUnchanged()
+            }
+        }
+        try qualificationShellQuit(app, window)
+        try stage("fresh-nav-post-quit-custody") {
+            try fixture.assertUnchanged()
+            try fixture.closeOriginals()
+            ownedFixture = nil
+        }
+    }
+
+    @MainActor func testQualificationFreshReviewedConfigurationApply() throws {
+        let (app, window, renderer) = try qualificationShellLaunch()
+        let fixture = try qualificationOpenFixture(window, renderer)
+        @MainActor func defaults() throws {
+            let navigation = try waitElement(named(renderer, "Configuration groups"), in: renderer, timeout: 15)
+            let button = try waitElement(controls(navigation, [.button], label: "Project defaults", prefix: true),
+                                         in: navigation, enabled: true, timeout: 15)
+            button.click()
+            try freshExactHeading("3. Review the project defaults", in: renderer)
+        }
+        try stage("fresh-config-draft-and-custody") {
+            try freshNavigate("Project settings", heading: "Set up your project", in: renderer)
+            try defaults()
+            let candidate = try field(renderer, "Candidate branch")
+            try require(candidate.value as? String == "main", "saved candidate branch differs")
+            try replace(candidate, with: "qa-candidate", renderer: renderer)
+            let locales = try waitElement(controls(renderer, [.group], label: "Android locales"), in: renderer, timeout: 15)
+            try press(locales, "Add entry", renderer: renderer)
+            try replace(field(locales, "Android locales, entry 2"), with: "fr-FR", renderer: renderer)
+            try fixture.assertUnchanged()
+        }
+        let review = try waitElement(named(renderer, "Review and save project settings"), in: renderer, timeout: 18)
+        try stage("fresh-config-review-and-explicit-consent") {
+            try press(renderer, "Review & save…", renderer: renderer, failures: Self.configurationFailures, timeout: 24)
+            _ = try waitElement(review.buttons.matching(identifier: "Apply reviewed save"), in: review,
+                                enabled: true, timeout: 30, failures: Self.configurationFailures)
+            try inventory(review, caption: "Exact native destination inventory", paths: ["release/mobile-release.json", ".gitignore"])
+            try fixture.assertUnchanged()
+            try press(review, "Apply reviewed save", renderer: renderer)
+            try confirmedDialog(renderer, title: "Apply this configuration save?", action: "Apply reviewed save",
+                                checkbox: "I reviewed this exact inventory and understand that cancellation may be too late after Apply.")
+        }
+        try stage("fresh-config-settled-files") {
+            try freshExactHeading("Submitted configuration saved", in: renderer)
+            try fixture.accept("config")
+        }
+        try stage("fresh-config-independent-reload") {
+            try freshNavigate("Overview", heading: URL(fileURLWithPath: fixture.projectPath).lastPathComponent, in: renderer)
+            try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
+            try freshNavigate("Project settings", heading: "Set up your project", in: renderer)
+            try defaults()
+            let original = try field(renderer, "Candidate branch")
+            try require(original.value as? String == "qa-candidate", "saved branch readback differed")
+            let locales = try waitElement(controls(renderer, [.group], label: "Android locales"), in: renderer, timeout: 15)
+            let locale = try field(locales, "Android locales, entry 2")
+            try require(locale.value as? String == "fr-FR", "saved locale readback differed")
+            try fixture.assertUnchanged()
+        }
+        try qualificationShellQuit(app, window)
+        try stage("fresh-config-post-quit-custody") {
+            try fixture.assertUnchanged()
+            try fixture.closeOriginals()
+            ownedFixture = nil
+        }
+    }
+
     @MainActor func testQualificationXcodeDiagnostics() throws {
         let (app, window, renderer) = try qualificationShellLaunch()
         let fixture = try qualificationOpenFixture(window, renderer)

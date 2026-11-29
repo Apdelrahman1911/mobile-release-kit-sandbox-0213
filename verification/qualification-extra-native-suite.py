@@ -8,7 +8,10 @@ import subprocess
 import sys
 
 
-CASES = {'xcode-diagnostics': ('testQualificationXcodeDiagnostics', 'project-test', False), 'idle-recovery': ('testQualificationIdleRecoveryOriginal', 'project-test', False), 'saved-offline': ('testQualificationSavedOfflineOriginal', 'project-test', False), 'installed-inventory': ('testQualificationInstallationInventory', 'project-test', False)}
+CASES = {
+    "fresh-ten-routes": ("testQualificationFreshTenRouteReadback", "project-test", False),
+    "fresh-config-apply": ("testQualificationFreshReviewedConfigurationApply", "project-test", False),
+}
 work = Path(os.environ["MRK_XCTEST_WORK"])
 media = Path(sys.argv[1])
 scenario = os.environ["MRK_XCTEST_CASE"]
