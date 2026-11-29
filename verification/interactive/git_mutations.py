@@ -64,10 +64,21 @@ def branch_mutations(ui, work, result, choose_project, menu):
             node = ui.observe_label(action, role="button", timeout=35)
         need(not node["enabled"], "git-action-enabled-before-original-consent")
 
-    def approve(checkbox, action, outcome):
+    def approve(checkbox, action, outcome, *, verify_index=None):
         ui.check_review_box(checkbox, contains=True)
         ui.click(action, category="button")
-        ui.observe_label(outcome, role="heading", timeout=55)
+        if verify_index is not None:
+            # Check the real Git bytes independently of renderer settlement.
+            # A pending status cannot turn this into a repeated Apply.
+            until(verify_index, 18, "approved-index-effect-not-observed")
+        try:
+            ui.observe_label(outcome, role="heading", timeout=18)
+        except AssertionError:
+            pending = ui.observe_label("Check action", role="button", timeout=10)
+            need(pending["enabled"], "original-git-status-control-disabled")
+            ui.click("Check action", category="button", region="Local Git action status")
+            result["originalApplyStatusChecked"] = True
+            ui.observe_label(outcome, role="heading", timeout=30)
 
     try:
         go_git()
@@ -87,21 +98,32 @@ def branch_mutations(ui, work, result, choose_project, menu):
              "cancelled-stage-changed-index")
         result["stageCancelPreservedIndex"] = True
         review("Review files to stage", "Stage these files", changes)
-        approve("I reviewed all listed files, including any contents not shown here.", "Stage these files", "Selected files staged")
-        need(observe_git("diff", "--cached", "--name-only") == b"public/version.properties\n" and
-             observe_git("show", ":public/version.properties") == modified and version.read_bytes() == modified,
-             "staged-index-content-differs")
-        result["exactStage"] = True
+        def staged_bytes():
+            verified = (observe_git("diff", "--cached", "--name-only") == b"public/version.properties\n" and
+                        observe_git("show", ":public/version.properties") == modified and version.read_bytes() == modified)
+            if verified:
+                result["exactStage"] = True
+            return verified
+
+        approve("I reviewed all listed files, including any contents not shown here.", "Stage these files",
+                "Selected files staged", verify_index=staged_bytes)
+        result["stageTerminalObserved"] = True
         ui.click("Refresh changes", category="button", region=changes)
         ui.observe_label("Local Git read finished", role="heading", timeout=55)
         _, unstage = ui.node("Review files to unstage", category="button", region=changes)
         if not unstage["enabled"]:
             ui.check_review_box("Select public/version.properties")
         review("Review files to unstage", "Unstage these files", changes)
-        approve("I reviewed all listed files, including any contents not shown here.", "Unstage these files", "Selected files unstaged")
-        need(observe_git("diff", "--cached", "--name-only") == b"" and version.read_bytes() == modified
-             and observe_git("rev-parse", "HEAD") == original_head, "unstage-changed-checkout")
-        result["exactUnstage"] = True
+        def unstaged_bytes():
+            verified = (observe_git("diff", "--cached", "--name-only") == b"" and version.read_bytes() == modified
+                        and observe_git("rev-parse", "HEAD") == original_head)
+            if verified:
+                result["exactUnstage"] = True
+            return verified
+
+        approve("I reviewed all listed files, including any contents not shown here.", "Unstage these files",
+                "Selected files unstaged", verify_index=unstaged_bytes)
+        result["unstageTerminalObserved"] = True
         version.write_bytes(original_bytes)
         need(observe_git("status", "--porcelain=v1") == b"", "switch-fixture-not-clean")
 
