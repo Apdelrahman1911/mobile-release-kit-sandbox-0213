@@ -7,6 +7,14 @@ from fixtures import git_write_fixture
 from macos_release_ui import need, until
 
 
+def create_branch_field(ui, selector):
+    rename = ui.command("element.find", selector={**selector, "within": {"label": "Rename current local branch"}})
+    excluded = {node["id"] for node in rename["nodes"]}
+    fields = ui.command("element.find", selector=selector)
+    fields["nodes"] = [node for node in fields["nodes"] if node["id"] not in excluded]
+    return ui.original_node("create-branch-field", fields)
+
+
 def branch_mutations(ui, work, result, choose_project, menu, lane="all"):
     variables = {}
     verify = git_write_fixture(work, variables, result)
@@ -146,11 +154,14 @@ def branch_mutations(ui, work, result, choose_project, menu, lane="all"):
         result["refsReadWithoutChanges"] = True
         # The create field is the only same-named input outside the rename section.
         selector = {"label": "New local branch name", "role": "textfield"}
-        rename = ui.command("element.find", selector={**selector, "within": {"label": "Rename current local branch"}})
-        excluded = {node["id"] for node in rename["nodes"]}
-        fields = ui.command("element.find", selector=selector)
-        fields["nodes"] = [node for node in fields["nodes"] if node["id"] not in excluded]
-        snapshot, field = ui.original_node("create-branch-field", fields)
+        _, anchor = ui.reveal("Review new local branch", category="button")
+        snapshot, field = create_branch_field(ui, selector)
+        if not field["visible"]:
+            position = anchor["bounds"]
+            ui.command("pointer.scroll", x=position["x"] + position["width"] // 2,
+                       y=position["y"] + position["height"] // 2, dy=-4)
+            snapshot, field = create_branch_field(ui, selector)
+        need(field["visible"] and field["enabled"], "original-create-field-not-actionable")
         ui.command("element.click", snapshot_id=snapshot, id=field["id"])
         ui.keys("command", "a")
         ui.command("text.insert", text=created)
