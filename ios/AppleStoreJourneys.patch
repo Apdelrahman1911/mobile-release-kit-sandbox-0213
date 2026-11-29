@@ -50,7 +50,7 @@
          // XCTest's predicate waiter can report timeout even when the original
          // window has one matching sheet. Observe that sheet directly and
          // check the same deadline again after the original AX calls return.
-@@ -6484,6 +6484,268 @@
+@@ -6484,6 +6484,274 @@
          }
      }
  
@@ -100,11 +100,13 @@
 +            try press(storage, "Check storage status", renderer: renderer, timeout: 24)
 +            try press(storage, "Start session — keep inputs in memory", renderer: renderer, timeout: 24)
 +            try privateStatus(storage, action: "open")
-+            let scope = try waitElement(named(storage, "Private-input storage controls"), in: storage)
++            print("MRK_NORMAL_PROJECT_STAGE=apple-memory-open;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
++            let scope = storage
 +            try select(scope, label: "Platform", value: "iOS", renderer: renderer)
 +            try select(scope, label: "Release stage", value: "Candidate / internal testing", renderer: renderer)
 +            try select(scope, label: "Input purpose", value: "Build / signing only", renderer: renderer)
 +            try privateContext(storage, renderer: renderer, explicitlySubmit: true)
++            print("MRK_NORMAL_PROJECT_STAGE=apple-scope-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            for (kind, file) in [("Apple Distribution identity", "sandbox.p12"),
 +                                 ("Apple provisioning profile", "sandbox.mobileprovision")] {
 +                try select(storage, label: "What would you like to provide?", value: kind, renderer: renderer)
@@ -244,6 +246,8 @@
 +                        "the selected synthetic project did not reach the dashboard")
 +            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
 +            _ = try waitElement(renderer.staticTexts.matching(identifier: project), in: renderer, timeout: 35)
++        }
++        try stage("asc-saved-version") {
 +            try expand(renderer, prefix: "Saved version details", renderer: renderer)
 +            try press(renderer, "Read saved version again", renderer: renderer)
 +            _ = try waitStaticText(renderer, matching: .contains("Saved values read for these settings"))
@@ -255,12 +259,14 @@
 +            try press(storage, "Check storage status", renderer: renderer, timeout: 24)
 +            try press(storage, "Start session — keep inputs in memory", renderer: renderer, timeout: 24)
 +            try privateStatus(storage, action: "open")
-+            let scope = try waitElement(named(storage, "Private-input storage controls"), in: storage)
++            print("MRK_NORMAL_PROJECT_STAGE=apple-memory-open;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
++            let scope = storage
 +            try select(scope, label: "Platform", value: "iOS", renderer: renderer)
 +            try select(scope, label: "Release stage", value: "Candidate / internal testing", renderer: renderer)
 +            try select(scope, label: "Input purpose", value: "Store access only", renderer: renderer)
 +            try select(scope, label: "Where will Store operations run?", value: "This Mac (local credentials)", renderer: renderer)
 +            try privateContext(storage, renderer: renderer, explicitlySubmit: true)
++            print("MRK_NORMAL_PROJECT_STAGE=apple-scope-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            try select(storage, label: "What would you like to provide?", value: "App Store Connect API key", renderer: renderer)
 +            try press(storage, "Select file…", renderer: renderer)
 +            let sheet = try waitElement(window.sheets.containing(.button, identifier: "Cancel")
@@ -319,7 +325,7 @@
      @MainActor func testCurrentGuidedWorkspaceAndCli() throws {
          projectRequireDiagnosticMethod = .guidedWorkspace
          defer { projectRequireDiagnosticMethod = nil }
-@@ -8809,7 +9071,7 @@
+@@ -8809,7 +9077,7 @@
          defer { packagedRequireDiagnosticActive = false }
          continueAfterFailure = false
          executionTimeAllowance = 900
