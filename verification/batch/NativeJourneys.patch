@@ -1,0 +1,1451 @@
+--- a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
++++ b/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
+@@ -1,4 +1,5 @@
+ import AppKit
++import ApplicationServices
+ import CryptoKit
+ import CoreFoundation
+ import Darwin
+@@ -230,6 +231,14 @@
+         init(clock: CaseClock, profile: LaunchProfile = .ordinary) {
+             self.clock = clock
+             self.profile = profile
++        }
++
++        func verifiedReadbackPid() throws -> pid_t {
++            try healthy()
++            guard let original, original.processIdentifier > 1 else {
++                throw Refusal.condition("original Accessibility process ID unavailable")
++            }
++            return original.processIdentifier
+         }
+ 
+         private func handoff() {
+@@ -5453,7 +5462,14 @@
+         let checked = try waitElement(controls(dialog, [.checkBox], label: checkbox, prefix: true), in: dialog, enabled: true)
+         try require((checked.value as? String) == "0" || (checked.value as? NSNumber) == NSNumber(value: 0),
+                     "local consent started checked")
+-        try reveal(checked, in: renderer, line: line); checked.click()
++        try reveal(checked, in: renderer, line: line)
++        checked.click()
++        let acknowledged = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
++            (checked.value as? String) == "1" || (checked.value as? NSNumber) == NSNumber(value: 1)
++        }, object: checked)
++        try require(XCTWaiter.wait(for: [acknowledged], timeout: try remaining(8)) == .completed,
++                    "native consent acknowledgement did not change after the original checkbox action")
++        print("MRK_BATCH_CONTROL=consent-checked")
+         if let typedLabel {
+             try require(!apply.isEnabled, "typed confirmation was not required")
+             try replace(field(dialog, typedLabel), with: "SAVE", renderer: renderer, line: line)
+@@ -5731,6 +5747,7 @@
+     @MainActor private func launchForJourney(profile: SourceProfile = .sameBuild,
+                                              guided: Bool = false,
+                                              acceptsCurrentProjectPicker: Bool = false,
++                                             stopsAtOriginalRenderer: Bool = false,
+                                              diagnosticOrdinal: UInt8? = nil) throws -> (XCUIApplication, XCUIElement, XCUIElement) {
+         _ = try admittedJourneyApplication(profile: profile) // Defaults remain exact same-build.
+         let app = try launchOrdinaryApplication()
+@@ -5757,6 +5774,13 @@
+         let renderer = rendererQuery.element(boundBy: 0)
+         // End shared journey bounded renderer readiness.
+         projectLaunchStage(.dashboard)
++        if stopsAtOriginalRenderer {
++            try require(profile == .currentCandidateOrdinary, "renderer admission requires the exact signed app")
++            try checkOriginalOwners()
++            try require(renderer.staticTexts.matching(identifier: "BROWSER PREVIEW — EXAMPLE DATA ONLY").count == 0,
++                        "browser preview is outside the original picker journey")
++            return (app, window, renderer)
++        }
+         if guided {
+             try require(profile == .currentCandidateOrdinary, "guided observation requires the current signed candidate")
+             let label = projectRequireDiagnosticMethod == .prepareToQuit ? "Build tools" : "Choose project folder"
+@@ -6292,19 +6316,16 @@
+         executionTimeAllowance = 300
+         try beginCase(seconds: 300)
+         var launched: (XCUIApplication, XCUIElement, XCUIElement)?
+-        try stage("launch") { launched = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult")) }
++        try stage("launch") { launched = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true) }
+         guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary launch returned no original") }
+         let fixture = LocalFixture()
+         ownedFixture = fixture
+         try stage("fixture") { try fixture.prepare(.projectFields) }
+         try stage("project-open") {
+-            try press(renderer, "Open project folder", renderer: renderer)
+-            let sheet = try nativeSheet(window, title: "Choose a mobile project folder")
++            let sheet = try qualificationProjectPicker(window, renderer: renderer)
+             try goToFolder(sheet, path: fixture.projectPath)
+             try nativeOpen(sheet)
+-            _ = try waitElement(renderer.staticTexts.matching(NSPredicate(format: "title == %@", "Let’s get project ready.")), in: renderer,
+-                                failures: ["Static observation unavailable", "Only a partial static observation is available"])
+-            _ = try unique(renderer.staticTexts.matching(identifier: fixture.projectPath), "selected project path is not exact")
++            try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
+             _ = try waitForSnapshotIdentity(renderer.staticTexts.matching(identifier: "org.fixture.app"), in: renderer)
+             try fixture.assertUnchanged()
+         }
+@@ -6527,6 +6548,26 @@
+                 throw error
+             }
+         }
++        try stage("cli-read-identity") {
++            let (code, payload) = try installedVersionCommand(["projects"])
++            let envelope = payload["response"] as? [String: Any]
++            let projects = envelope?["value"] as? [[String: Any]] ?? []
++            try require(code == 0 && envelope?["kind"] as? String == "projects" && projects.count == 1
++                        && projects[0]["registeredInCurrentHost"] as? Bool == true,
++                        "scoped CLI project roster differed")
++            guard let project = projects[0]["projectId"] as? String,
++                  project.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else {
++                throw Refusal.condition("scoped CLI project identifier differed")
++            }
++            let (observeCode, body) = try installedVersionCommand(["observe", project])
++            let observation = body["response"] as? [String: Any]
++            let returned = observation?["value"] as? [String: Any]
++            try require(observeCode == 0 && observation?["kind"] as? String == "observation"
++                        && returned?["projectId"] as? String == project
++                        && returned?["registeredInCurrentHost"] as? Bool == true,
++                        "scoped CLI observation did not read back the exact project")
++            try fixture.assertUnchanged()
++        }
+         try stage("cli-revoke") {
+             try press(renderer, "Turn off access", renderer: renderer)
+             print("MRK_RELEASE_CLI_REVOKE_CUT=click-returned")
+@@ -6587,8 +6628,470 @@
+         let error = knownErrors.first { $0 == reply?["error"] as? String } ?? "none"
+         print("MRK_NORMAL_CLI_VERSION=cut=\(arguments[0]);exit=\(child.terminationStatus);kind=\(kind);phase=\(phase);error=\(error)")
+         return (child.terminationStatus, reply ?? [:])
++    }
++
++    @MainActor private func qualificationShellLaunch() throws -> (XCUIApplication, XCUIElement, XCUIElement) {
++        continueAfterFailure = false
++        executionTimeAllowance = 300
++        try beginCase(seconds: 300)
++        var selected: (XCUIApplication, XCUIElement, XCUIElement)?
++        try stage("shell-cold-launch") {
++            selected = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"),
++                                            guided: true, acceptsCurrentProjectPicker: true)
++        }
++        guard let selected else { throw Refusal.condition("signed shell did not return an original window") }
++        return selected
++    }
++
++    @MainActor private func qualificationShellQuit(_ app: XCUIApplication, _ window: XCUIElement) throws {
++        try stage("shell-normal-quit") {
++            let sheet = try quitSheet(app, window)
++            try click(sheet.buttons.matching(identifier: "Quit"), "original affirmative Quit unavailable")
++            try completeNormalQuit(app)
++            try acceptFinalScenario()
++        }
++    }
++
++    @MainActor private func qualificationOpenFixture(_ window: XCUIElement, _ renderer: XCUIElement) throws -> LocalFixture {
++        let fixture = LocalFixture()
++        ownedFixture = fixture
++        try stage("extra-project-open") {
++            try fixture.prepare()
++            let picker = try qualificationProjectPicker(window, renderer: renderer)
++            try goToFolder(picker, path: fixture.projectPath)
++            try nativeOpen(picker)
++            try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
++            try fixture.assertUnchanged()
++        }
++        return fixture
++    }
++
++    @MainActor private func qualificationNavigate(_ name: String, _ renderer: XCUIElement) throws {
++        let scope = try waitElement(named(renderer, "Workspace navigation"), in: renderer, timeout: 12)
++        try press(scope, name, renderer: renderer)
++    }
++
++    @MainActor private func freshExactHeading(_ title: String, in renderer: XCUIElement,
++                                              confirming description: String? = nil) throws {
++        guard let owner = originalLaunch else {
++            throw Refusal.condition("original native heading owner unavailable")
++        }
++        let pid = try owner.verifiedReadbackPid()
++        try require(NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
++                    "original native heading readback lost foreground")
++        let predicate = NSPredicate(format: "label == %@ OR title == %@ OR value == %@", title, title, title)
++        let query = renderer.staticTexts.matching(predicate)
++        // Exact WebKit heading text can be exposed twice, as its role and its
++        // text child. The expected page's description distinguishes its main
++        // heading from a same-titled dashboard card or subordinate section.
++        let timeout = try remaining(22)
++        try require(query.element(boundBy: 0).waitForExistence(timeout: timeout),
++                    "XCTest could not read the expected native heading")
++        let count = query.count
++        try require(count > 0 && count <= (description == nil ? 2 : 4),
++                    "XCTest native heading multiplicity is unexpected")
++        if let description {
++            let caption = renderer.staticTexts.matching(NSPredicate(
++                format: "label == %@ OR title == %@ OR value == %@", description, description, description))
++            try require(caption.element(boundBy: 0).waitForExistence(timeout: try remaining(10)),
++                        "XCTest could not read the expected heading description")
++        }
++        try require(try owner.verifiedReadbackPid() == pid &&
++                    NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && query.count > 0,
++                    "original native heading changed before bound readback")
++        print("MRK_QUALIFICATION_XCTEST_HEADING=exact")
++    }
++
++    @MainActor private func freshNativeLaunchWithoutGuidedPickQuery() throws -> (XCUIApplication, XCUIElement, XCUIElement) {
++        continueAfterFailure = false
++        executionTimeAllowance = 300
++        try beginCase(seconds: 300)
++        var launched: (XCUIApplication, XCUIElement, XCUIElement)?
++        try stage("shell-cold-launch") {
++            launched = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"),
++                                            stopsAtOriginalRenderer: true)
++        }
++        guard let launched else { throw Refusal.condition("original native launch was not observed") }
++        return launched
++    }
++
++    @MainActor private func freshNavigate(_ button: String, heading: String, window: XCUIElement, renderer: XCUIElement) throws {
++        let nav = try waitElement(named(renderer, "Workspace navigation"), in: renderer, timeout: 14)
++        let original = try waitElement(nav.buttons.matching(identifier: button), in: nav, enabled: true, timeout: 12)
++        let whole = window.frame
++        try require(!whole.isEmpty && whole.width >= 450 && whole.height >= 400, "original window lacks the bounded sidebar viewport")
++        let point = window.coordinate(withNormalizedOffset: CGVector(dx: 47 / whole.width, dy: 0.71))
++        for delta in [-560.0, -560.0, -560.0, 560.0, 560.0, 560.0] {
++            try checkOriginalOwners()
++            if original.isHittable { break }
++            try require(window.frame == whole && window.isHittable, "original sidebar window changed during reveal")
++            point.scroll(byDeltaX: 0, deltaY: CGFloat(delta))
++        }
++        try checkOriginalOwners()
++        try require(original.isHittable, "original sidebar item did not become hit-testable")
++        original.click()
++        let descriptions = [
++            "Overview": "Prepare a local build, one clear step at a time.",
++            "Recover work": "If a task stopped part-way, find out what actually happened before you try again. Nothing here repeats or undoes a step on its own.",
++            "GitHub": "Connect your account, set up release workflows and see past runs. Each file change and online action asks for your approval. Nothing is published automatically.",
++            "Build files": "Open a built app package or a folder of release results to see what it contains. Inspecting a file does not change or upload it."
++        ]
++        try freshExactHeading(heading, in: renderer, confirming: descriptions[button])
++        try checkOriginalOwners()
++    }
++
++    @MainActor func testQualificationFreshTenRouteReadback() throws {
++        let (app, window, renderer) = try freshNativeLaunchWithoutGuidedPickQuery()
++        let fixture = try qualificationOpenFixture(window, renderer)
++        let originalName = URL(fileURLWithPath: fixture.projectPath).lastPathComponent
++        let routes = [
++            ("overview", "Overview", originalName),
++            ("recover-work", "Recover work", "Check interrupted work safely"),
++            ("automation", "Automation", "Let a command-line tool help"),
++            ("build-files", "Build files", "Inspect a build"),
++            ("build-release", "Build & release", "Build and release your app"),
++            ("store-listing", "Store listing", "Write your Store listing"),
++            ("signing", "Signing & accounts", "Signing and Store accounts"),
++            ("project-settings", "Project settings", "Set up your project"),
++            ("build-tools", "Build tools", "Check your build tools"),
++            ("github", "GitHub", "Connect GitHub"),
++        ]
++        for (id, control, heading) in routes {
++            try stage("fresh-nav-" + id) {
++                try freshNavigate(control, heading: heading, window: window, renderer: renderer)
++                try fixture.assertUnchanged()
++            }
++        }
++        try qualificationShellQuit(app, window)
++        try stage("fresh-nav-post-quit-custody") {
++            try fixture.assertUnchanged()
++            try fixture.closeOriginals()
++            ownedFixture = nil
++        }
++    }
++
++    @MainActor func testQualificationOriginalConfigurationRollback() throws {
++        guard let project = ProcessInfo.processInfo.environment["MRK_CONFIG_RECOVERY_PROJECT"],
++              project.range(of: #"^/private/tmp/mrk-normal-project-[A-Za-z0-9_]+/configuration-replacement$"#,
++                            options: .regularExpression) != nil else {
++            throw Refusal.condition("original interrupted configuration project was unavailable")
++        }
++        let (app, window, renderer) = try freshNativeLaunchWithoutGuidedPickQuery()
++        try stage("fresh-config-recovery-original-settings") {
++            let picker = try qualificationProjectPicker(window, renderer: renderer)
++            try goToFolder(picker, path: project)
++            try nativeOpen(picker)
++            try qualificationProjectReadback(project, renderer: renderer)
++            try freshNavigate("Project settings", heading: "Set up your project", window: window, renderer: renderer)
++        }
++        let review = try waitElement(named(renderer, "Review and save project settings"), in: renderer, timeout: 20)
++        if review.buttons.matching(identifier: "Inspect configuration recovery").count == 0 {
++            try expand(review, prefix: "Save details & interrupted changes", renderer: renderer)
++        }
++        let recovery = review
++        let root = URL(fileURLWithPath: project)
++        let journal = root.appendingPathComponent(".mobile-release-init/plan.json")
++        let config = root.appendingPathComponent("release/mobile-release.json")
++        let interrupted = try Data(contentsOf: config)
++        let originalPlan = try Data(contentsOf: journal)
++        try stage("fresh-config-recovery-original-inspect") {
++            try press(recovery, "Inspect configuration recovery", renderer: renderer, timeout: 24)
++            _ = try waitElement(recovery.buttons.matching(identifier: "Review recovery confirmation"),
++                                in: recovery, enabled: true, timeout: 30)
++            try inventory(recovery, caption: "Inspected fixed configuration recovery", paths: ["release/mobile-release.json", ".gitignore"])
++            try require(try Data(contentsOf: config) == interrupted && Data(contentsOf: journal) == originalPlan,
++                        "configuration inspection changed its original journal or interrupted file")
++        }
++        try stage("fresh-config-recovery-explicit-consent") {
++            try press(recovery, "Review recovery confirmation", renderer: renderer, timeout: 20)
++            try confirmedDialog(renderer, title: "Confirm configuration recovery?", action: "Apply inspected recovery once",
++                                checkbox: "I reviewed these exact restore/remove/preserve effects and private cleanup. This does not save my draft.")
++        }
++        try stage("fresh-config-recovery-settled") {
++            try freshExactHeading("Configuration recovery completed; draft not saved", in: review)
++            try require(!FileManager.default.fileExists(atPath: journal.path) && (try Data(contentsOf: config)) != interrupted,
++                        "signed recovery did not restore the original file and retire its private journal")
++        }
++        try qualificationShellQuit(app, window)
++    }
++
++    @MainActor func testQualificationOriginalConfigurationIgnoreConflict() throws {
++        guard let project = ProcessInfo.processInfo.environment["MRK_CONFIG_IGNORE_PROJECT"],
++              project.range(of: #"^/private/tmp/mrk-normal-project-[A-Za-z0-9_]+/project$"#,
++                            options: .regularExpression) != nil else {
++            throw Refusal.condition("original configuration conflict fixture was unavailable")
++        }
++        let (app, window, renderer) = try freshNativeLaunchWithoutGuidedPickQuery()
++        try stage("fresh-config-ignore-original-settings") {
++            let picker = try qualificationProjectPicker(window, renderer: renderer)
++            try goToFolder(picker, path: project)
++            try nativeOpen(picker)
++            try qualificationProjectReadback(project, renderer: renderer)
++            try freshNavigate("Project settings", heading: "Set up your project", window: window, renderer: renderer)
++        }
++        try stage("fresh-config-ignore-terminal-refusal") {
++            let review = try waitElement(named(renderer, "Review and save project settings"), in: renderer, timeout: 20)
++            try press(renderer, "Review & save…", renderer: renderer, timeout: 24)
++            try freshExactHeading("Save session ended; draft retained", in: review)
++            try freshExactHeading("ignore_conflict", in: review)
++            try require(review.buttons.matching(identifier: "Apply reviewed save").count == 0 &&
++                        review.buttons.matching(identifier: "Review no-op confirmation").count == 0,
++                        "the original ignored-rule conflict exposed a native Apply")
++        }
++        try qualificationShellQuit(app, window)
++    }
++
++    @MainActor func testQualificationFreshReviewedConfigurationApply() throws {
++        projectRequireDiagnosticMethod = .guidedWorkspace
++        projectRequireDiagnosticEmitted = false
++        projectNavigationDiagnosticPhases.removeAll()
++        defer { projectRequireDiagnosticMethod = nil }
++        let (app, window, renderer) = try freshNativeLaunchWithoutGuidedPickQuery()
++        let fixture = try qualificationOpenFixture(window, renderer)
++        @MainActor func defaults() throws {
++            let navigation = try waitElement(named(renderer, "Configuration groups"), in: renderer, timeout: 15)
++            let label = #"^(?:3\s*[,.:\-]?\s*)?Project defaults$"#
++            let buttons = navigation.buttons.matching(NSPredicate(format: "label MATCHES %@ OR title MATCHES %@", label, label))
++            let button = try waitElement(buttons, in: navigation, enabled: true, timeout: 15)
++            try reveal(button, in: renderer)
++            button.click()
++            try freshExactHeading("3. Review the project defaults", in: renderer)
++        }
++        try stage("fresh-config-draft-and-custody") {
++            try freshNavigate("Project settings", heading: "Set up your project", window: window, renderer: renderer)
++            try defaults()
++            let candidate = try field(renderer, "Candidate branch")
++            try require(candidate.value as? String == "main", "saved candidate branch differs")
++            try replace(candidate, with: "qa-candidate", renderer: renderer)
++            let locales = try waitElement(controls(renderer, [.group], label: "Android locales"), in: renderer, timeout: 15)
++            try press(locales, "Add entry", renderer: renderer)
++            try replace(field(locales, "Android locales, entry 2"), with: "fr-FR", renderer: renderer)
++            try fixture.assertUnchanged()
++        }
++        let review = try waitElement(named(renderer, "Review and save project settings"), in: renderer, timeout: 18)
++        try stage("fresh-config-review-and-explicit-consent") {
++            try press(renderer, "Review & save…", renderer: renderer, failures: Self.configurationFailures, timeout: 24)
++            _ = try waitElement(review.buttons.matching(identifier: "Apply reviewed save"), in: review,
++                                enabled: true, timeout: 30, failures: Self.configurationFailures)
++            try inventory(review, caption: "Exact native destination inventory", paths: ["release/mobile-release.json", ".gitignore"])
++            try fixture.assertUnchanged()
++            try press(review, "Apply reviewed save", renderer: renderer)
++            try confirmedDialog(renderer, title: "Apply this configuration save?", action: "Apply reviewed save",
++                                checkbox: "I reviewed this exact inventory and understand that cancellation may be too late after Apply.")
++        }
++        try stage("fresh-config-settled-files") {
++            try freshExactHeading("Submitted configuration saved", in: renderer)
++            try fixture.accept("config")
++        }
++        try stage("fresh-config-independent-reload") {
++            try stage("fresh-config-reload-original-overview") {
++                try freshNavigate("Overview", heading: URL(fileURLWithPath: fixture.projectPath).lastPathComponent, window: window, renderer: renderer)
++                try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
++            }
++            try stage("fresh-config-reload-reading-settled") {
++                try press(renderer, "Read project settings again", renderer: renderer, timeout: 20)
++                _ = try waitElement(renderer.buttons.matching(identifier: "Read project settings again"),
++                                    in: renderer, enabled: true, timeout: 24, failures: Self.guidedWorkspaceFailures)
++                try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
++            }
++            try stage("fresh-config-reload-settings") {
++                try freshNavigate("Project settings", heading: "Set up your project", window: window, renderer: renderer)
++            }
++            let searches = renderer.descendants(matching: .any).matching(NSPredicate(
++                format: "elementType == %d OR elementType == %d", XCUIElement.ElementType.searchField.rawValue,
++                XCUIElement.ElementType.textField.rawValue)).matching(NSPredicate(
++                    format: "placeholderValue == %@ OR label == %@", "Find any setting…", "Search all configuration fields"))
++            let search = try waitElement(searches, in: renderer, enabled: true, timeout: 24)
++            try stage("fresh-config-reload-branch") {
++                try replace(search, with: "Candidate branch", renderer: renderer)
++                let original = try field(renderer, "Candidate branch")
++                try require(original.value as? String == "qa-candidate", "saved branch readback differed")
++            }
++            try stage("fresh-config-reload-locale") {
++                try replace(search, with: "Android locales", renderer: renderer)
++                let locales = try waitElement(controls(renderer, [.group], label: "Android locales"), in: renderer, timeout: 20)
++                let locale = try field(locales, "Android locales, entry 2")
++                try require(locale.value as? String == "fr-FR", "saved locale readback differed")
++            }
++            try fixture.assertUnchanged()
++        }
++        try stage("fresh-config-noop-review") {
++            try press(renderer, "Review & save…", renderer: renderer, failures: Self.configurationFailures, timeout: 24)
++            _ = try waitElement(review.buttons.matching(identifier: "Review no-op confirmation"), in: review,
++                                enabled: true, timeout: 30, failures: Self.configurationFailures)
++            try inventory(review, caption: "Exact native destination inventory", paths: ["release/mobile-release.json", ".gitignore"])
++            try fixture.assertUnchanged()
++            try press(review, "Review no-op confirmation", renderer: renderer)
++            try confirmedDialog(renderer, title: "Confirm the no-op plan?", action: "Confirm no-op plan",
++                                checkbox: "I reviewed this exact inventory and understand that cancellation may be too late after Apply.")
++        }
++        try stage("fresh-config-noop-settled") {
++            try freshExactHeading("No changes needed", in: renderer)
++            try fixture.assertUnchanged()
++        }
++        try qualificationShellQuit(app, window)
++        try stage("fresh-config-post-quit-custody") {
++            try fixture.assertUnchanged()
++            try fixture.closeOriginals()
++            ownedFixture = nil
++        }
+     }
+ 
++    @MainActor func testQualificationXcodeDiagnostics() throws {
++        let (app, window, renderer) = try qualificationShellLaunch()
++        let fixture = try qualificationOpenFixture(window, renderer)
++        try stage("extra-ios-diagnostics-context") {
++            try qualificationNavigate("Build tools", renderer)
++            try select(renderer, label: "Release platform", value: "iOS", renderer: renderer)
++            _ = try waitStaticText(renderer, matching: .contains("Compare both the version and build"))
++            try fixture.assertUnchanged()
++        }
++        let panel = try waitElement(named(renderer, "Observed build-tool checks"), in: renderer, timeout: 20)
++        try stage("extra-ios-diagnostics-start") {
++            try require(panel.staticTexts.matching(identifier: "Tool observations from this run").count == 0,
++                        "an earlier report cannot supply current diagnostics")
++            try press(panel, "Check this computer", renderer: renderer, timeout: 25)
++            try fixture.assertUnchanged()
++        }
++        try stage("extra-ios-diagnostics-readback") {
++            _ = try waitStaticText(panel, matching: .contains("Tool observations from this run"), timeout: 20)
++            _ = try waitStaticText(panel, matching: .contains("iOS / build · draft "))
++            _ = try waitStaticText(panel, matching: .contains("Native finality: settled"))
++            _ = try waitStaticText(panel, matching: .contains("Xcode version and build"))
++            _ = try waitStaticText(panel, matching: .contains("macOS developer selection"))
++            try fixture.assertUnchanged()
++        }
++        try qualificationShellQuit(app, window)
++        try fixture.assertUnchanged()
++        try fixture.closeOriginals()
++        ownedFixture = nil
++    }
++
++    @MainActor func testQualificationIdleRecoveryOriginal() throws {
++        let (app, window, renderer) = try qualificationShellLaunch()
++        let fixture = try qualificationOpenFixture(window, renderer)
++        try stage("extra-recovery-inspect-start") {
++            try qualificationNavigate("Recover work", renderer)
++            _ = try waitStaticText(renderer, matching: .contains("Recover project build inputs"))
++            let mutate = try waitElement(renderer.buttons.matching(identifier: "Review recovery attempt"), in: renderer)
++            try require(!mutate.isEnabled, "recovery mutation available before inspection")
++            try press(renderer, "Inspect build-input state", renderer: renderer, timeout: 20)
++            try fixture.assertUnchanged()
++        }
++        try stage("extra-recovery-inspect-readback") {
++            _ = try waitStaticText(renderer, matching: .contains("Operation settled"), timeout: 50)
++            _ = try waitStaticText(renderer, matching: .contains("No pending build-input record observed"))
++            let mutate = try waitElement(renderer.buttons.matching(identifier: "Review recovery attempt"), in: renderer)
++            try require(!mutate.isEnabled, "idle inspection authorized recovery")
++            try fixture.assertUnchanged()
++        }
++        try qualificationShellQuit(app, window)
++        try fixture.assertUnchanged()
++        try fixture.closeOriginals()
++        ownedFixture = nil
++    }
++
++    @MainActor func testQualificationSavedOfflineOriginal() throws {
++        let (app, window, renderer) = try freshNativeLaunchWithoutGuidedPickQuery()
++        let fixture = try qualificationOpenFixture(window, renderer)
++        try stage("extra-saved-checks-review") {
++            try freshNavigate("Build & release", heading: "Build and release your app", window: window, renderer: renderer)
++            _ = try waitStaticText(renderer, matching: .contains("Check your Android project"))
++            try press(renderer, "Continue", renderer: renderer, timeout: 25)
++            let group = try waitElement(named(renderer, "Confirm this saved offline-check intent"), in: renderer, timeout: 25)
++            let start = try waitElement(group.buttons.matching(identifier: "Run checks"), in: group)
++            try require(!start.isEnabled, "project checks enabled before approval")
++            try fixture.assertUnchanged()
++        }
++        try stage("extra-saved-checks-start") {
++            let group = try waitElement(named(renderer, "Confirm this saved offline-check intent"), in: renderer)
++            let checkbox = try unique(group.checkBoxes, "offline intent consent was ambiguous")
++            try reveal(checkbox, in: renderer)
++            checkbox.click()
++            try press(group, "Run checks", renderer: renderer, timeout: 25)
++        }
++        try stage("extra-saved-checks-report") {
++            try stage("extra-saved-checks-original-status") {
++                let terminal = renderer.staticTexts.matching(NSPredicate(
++                    format: "label == %@ OR title == %@ OR value == %@", "Operation settled", "Operation settled", "Operation settled"))
++                let original = named(renderer, "Saved offline-check operation")
++                let action = renderer.buttons.matching(identifier: "Check status").matching(
++                    NSPredicate(format: "enabled == true"))
++                let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
++                    terminal.element(boundBy: 0).exists ||
++                    original.count == 1 && original.element(boundBy: 0).buttons.matching(identifier: "Check status").count == 1 ||
++                    action.count == 1
++                }, object: renderer)
++                try require(XCTWaiter.wait(for: [ready], timeout: try remaining(20)) == .completed,
++                            "original offline status control and settled receipt absent")
++                if !terminal.element(boundBy: 0).exists {
++                    let scope = original.count == 1 ? original.element(boundBy: 0) : renderer
++                    try press(scope, "Check status", renderer: renderer, timeout: 20)
++                }
++            }
++            try stage("extra-saved-checks-terminal") {
++                _ = try waitStaticText(renderer, matching: .contains("Operation settled"), timeout: 70)
++            }
++            let report = try waitElement(named(renderer, "Saved offline check findings"), in: renderer, timeout: 20)
++            try freshExactHeading("Returned local-project-check report", in: report)
++            try freshExactHeading("This invocation only", in: report)
++            try fixture.assertUnchanged()
++        }
++        try qualificationShellQuit(app, window)
++        try fixture.assertUnchanged()
++        try fixture.closeOriginals()
++        ownedFixture = nil
++    }
++
++    @MainActor func testQualificationInstallationInventory() throws {
++        let (app, window, renderer) = try freshNativeLaunchWithoutGuidedPickQuery()
++        try stage("extra-installation-original-start") {
++            try freshNavigate("Build tools", heading: "Check your build tools", window: window, renderer: renderer)
++            try expand(renderer, prefix: "About this installation", renderer: renderer)
++            try press(renderer, "Check installation", renderer: renderer, timeout: 28)
++        }
++        try stage("extra-installation-original-inventory") {
++            try stage("extra-installation-original-badge") {
++                try freshExactHeading("Read-only correspondence observed", in: renderer)
++            }
++            try stage("extra-installation-original-counts") {
++                let evidence = #"(?s)^.*\b[1-9][0-9,]* files · [1-9][0-9,]* bytes matched their protected inventory\..*$"#
++                let query = renderer.staticTexts.matching(NSPredicate(
++                    format: "label MATCHES %@ OR value MATCHES %@ OR title MATCHES %@", evidence, evidence, evidence))
++                try require(query.element(boundBy: 0).waitForExistence(timeout: try remaining(20)),
++                            "original installation inventory counts were absent")
++                try require((1...2).contains(query.count), "original installation inventory counts were ambiguous")
++            }
++        }
++        try qualificationShellQuit(app, window)
++    }
++
++    @MainActor func testQualifiedCurrentGuidance() throws {
++        let (app, window, renderer) = try qualificationShellLaunch()
++        try stage("shell-projectless-guidance") {
++            _ = try waitStaticText(renderer, matching: .contains("Get your app ready."))
++            _ = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true, timeout: 24)
++            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
++            _ = try waitElement(renderer.staticTexts.matching(identifier: "No folder selected"), in: renderer)
++            _ = try waitStaticText(renderer, matching: .contains("No project files have been read"))
++        }
++        try stage("shell-help-escape") {
++            let help = renderer.buttons.matching(identifier: "Help: Choose your app folder")
++            let live = help.allElementsBoundByIndex.filter { $0.isHittable && $0.isEnabled }
++            try require(!live.isEmpty, "project help did not expose an actionable control")
++            live[0].click()
++            let close = try waitElement(renderer.buttons.matching(identifier: "Close help"), in: renderer)
++            _ = try waitStaticText(renderer, matching: .contains("Choose your app folder"))
++            app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
++            try waitGone(close)
++        }
++        try stage("shell-overview-navigation") {
++            try press(renderer, "Recover interrupted work", renderer: renderer)
++            _ = try waitStaticText(renderer, matching: .contains("Check interrupted work safely"))
++        }
++        try qualificationShellQuit(app, window)
++    }
++
+     @MainActor func testCurrentManualVersionPrepare() throws {
+         continueAfterFailure = false
+         executionTimeAllowance = 300
+@@ -6677,6 +7180,18 @@
+                     try fixture.assertUnchanged()
+                     throw Refusal.condition("the original manual Prepare returned access_denied")
+                 }
++                if state?["phase"] as? String == "final" {
++                    let outcome = state?["result"] as? [String: Any]
++                    let effect = ["not-started","unchanged","rolled-back","committed"].first { $0 == outcome?["effect"] as? String } ?? "none"
++                    let journal = ["not-created","clean","recovery-required"].first { $0 == outcome?["journal"] as? String } ?? "none"
++                    let original = state?["original"] is [String: Any]
++                    let checkout = state?["checkout"] is [String: Any]
++                    let proposal = state?["proposed"] is [String: Any]
++                    let stopped = outcome?["cancelled"] as? Bool == true
++                    let applied = outcome?["applySubmitted"] as? Bool == true
++                    try fixture.assertUnchanged()
++                    print("MRK_QUALIFIED_VERSION_TERMINAL=effect=\(effect);journal=\(journal);original=\(original);checkout=\(checkout);proposal=\(proposal);cancelled=\(stopped);submitted=\(applied);unchanged=true")
++                }
+                 try require([0, 5, 6].contains(code) && state?["phase"] as? String != "final",
+                             "the original manual Prepare settled without a review")
+                 try clock.progress(until: end)
+@@ -6691,6 +7206,34 @@
+         }
+     }
+ 
++    @MainActor private func qualificationProjectPicker(_ window: XCUIElement, renderer: XCUIElement) throws -> XCUIElement {
++        let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer,
++                                     enabled: true, timeout: 24, failures: Self.guidedWorkspaceFailures)
++        try reveal(opener, in: renderer)
++        opener.click()
++        return try waitForGuidedProjectPicker(window)
++    }
++
++    @MainActor private func qualificationProjectReadback(_ path: String, renderer: XCUIElement) throws {
++        let expectedName = URL(fileURLWithPath: path).lastPathComponent
++        let identity = renderer.staticTexts.matching(NSPredicate(
++            format: "label == %@ OR title == %@ OR value == %@", path, path, path))
++        let projectName = renderer.staticTexts.matching(NSPredicate(
++            format: "label == %@ OR title == %@ OR value == %@", expectedName, expectedName, expectedName))
++        let field = renderer.staticTexts.matching(identifier: "Selected project folder")
++        let projectSettled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
++            identity.element(boundBy: 0).exists || projectName.element(boundBy: 0).exists
++        }, object: renderer)
++        try require(XCTWaiter.wait(for: [projectSettled], timeout: try remaining(22)) == .completed,
++                    "selected project did not become visible in the original renderer")
++        try checkOriginalOwners()
++        if !identity.element(boundBy: 0).exists && !field.element(boundBy: 0).exists {
++            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
++        }
++        try freshExactHeading(path, in: renderer)
++        print("MRK_BATCH_CONTROL=project-path-bound")
++    }
++
+     @MainActor func testCurrentWorkspaceNavigation() throws {
+         continueAfterFailure = false
+         executionTimeAllowance = 300
+@@ -6706,14 +7249,10 @@
+         ownedFixture = fixture
+         try fixture.prepare(.projectEdits)
+         try stage("current-navigation-project") {
+-            let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true,
+-                                         failures: Self.guidedWorkspaceFailures)
+-            opener.click()
+-            let picker = try waitForGuidedProjectPicker(window)
++            let picker = try qualificationProjectPicker(window, renderer: renderer)
+             try goToFolder(picker, path: fixture.projectPath)
+             try nativeOpen(picker)
+-            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
+-            _ = try waitElement(renderer.staticTexts.matching(identifier: fixture.projectPath), in: renderer)
++            try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
+             try fixture.assertUnchanged()
+         }
+         let projectTitle = URL(fileURLWithPath: fixture.projectPath).lastPathComponent
+@@ -6758,7 +7297,7 @@
+         executionTimeAllowance = 300
+         try beginCase(seconds: 300)
+         guard let project = ProcessInfo.processInfo.environment["MRK_CURRENT_LISTING_PROJECT"],
+-              project.range(of: #"^/Users/runner/work/_temp/mrk-native-xctest\.[A-Za-z0-9]+/MRK Verification Android$"#,
++              project.range(of: #"^/private/tmp/mrk-normal-project-[A-Za-z0-9_]+/project$"#,
+                             options: .regularExpression) != nil else {
+             throw Refusal.condition("no admitted disposable listing project")
+         }
+@@ -6767,39 +7306,59 @@
+         let sheetTitle = "Choose up to 10 public PNG or JPEG listing images"
+         var launched: (XCUIApplication, XCUIElement, XCUIElement)?
+         try stage("current-listing-launch") {
+-            launched = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true)
++            launched = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), stopsAtOriginalRenderer: true)
+         }
+         guard let (app, window, renderer) = launched else {
+             throw Refusal.condition("original current workspace did not launch")
+         }
+         try stage("current-listing-open-project") {
+-            let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true,
+-                                         failures: Self.guidedWorkspaceFailures)
+-            opener.click()
+-            let picker = try waitForGuidedProjectPicker(window)
++            let picker = try qualificationProjectPicker(window, renderer: renderer)
+             try goToFolder(picker, path: project)
+             try nativeOpen(picker)
+         }
+         try stage("current-listing-project-readback") {
+-            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
+-            _ = try waitElement(renderer.staticTexts.matching(identifier: project), in: renderer)
++            try qualificationProjectReadback(project, renderer: renderer)
+         }
+         try stage("current-listing-navigate") {
+-            try press(renderer, "Store listing", renderer: renderer, failures: Self.guidedWorkspaceFailures)
++            try freshNavigate("Store listing", heading: "Write your Store listing", window: window, renderer: renderer)
+         }
+         let panel = try waitElement(named(renderer, "Localized screenshot and image import"), in: renderer)
+         let destination = URL(fileURLWithPath: project).appendingPathComponent(target)
++        @MainActor func menuChoice(_ label: String, _ value: String) throws {
++            let options = controls(panel, [.popUpButton, .comboBox], label: label, prefix: true)
++            let menu = try waitElement(options, in: panel, enabled: true, timeout: 18)
++            if menu.value as? String == value { return }
++            try reveal(menu, in: renderer)
++            try checkOriginalOwners()
++            menu.click()
++            let item = try waitElement(app.menuItems.matching(identifier: value), in: app, enabled: true, timeout: 15)
++            try require(item.isHittable, "original listing menu option was not actionable")
++            item.click()
++            _ = try waitElement(options.matching(NSPredicate(format: "value == %@", value)),
++                                in: panel, enabled: true, timeout: 18)
++            try checkOriginalOwners()
++        }
++        try stage("current-listing-selected-destination") {
++            try stage("current-listing-selected-platform") {
++                try menuChoice("Listing platform", "Android / Google Play")
++            }
++            try stage("current-listing-selected-locale") {
++                try menuChoice("Listing language / locale", "fr-FR")
++            }
++            try stage("current-listing-selected-slot") {
++                try menuChoice("Image slot / Apple device size", "Phone screenshots")
++            }
++        }
+         try stage("current-listing-cancel") {
+-            try select(panel, label: "Listing language / locale", value: "fr-FR", renderer: renderer)
+-            try select(panel, label: "Image slot / Apple device size", value: "Phone screenshots", renderer: renderer)
+             try press(panel, "Choose image files…", renderer: renderer, failures: Self.imageFailures)
+             let picker = try nativeSheet(window, title: sheetTitle)
+             try click(picker.buttons.matching(identifier: "Cancel"), "the original image Cancel was unavailable")
+             try waitGone(picker)
+-            let choices = ["Image selection cancelled", "Original image selection cancelled"]
+-            let closed = renderer.staticTexts.matching(NSPredicate(format: "title IN %@ OR label IN %@", choices, choices))
+-            _ = try waitElement(closed, in: renderer, timeout: 40, failures: Self.imageFailures)
+             try require(!FileManager.default.fileExists(atPath: destination.path), "picker cancellation wrote its destination")
++            _ = try waitElement(panel.buttons.matching(identifier: "Choose image files…"),
++                                in: panel, enabled: true, timeout: 36, failures: Self.imageFailures)
++            try require(!FileManager.default.fileExists(atPath: destination.path),
++                        "a newly enabled chooser followed by a destination write was not a cancelled selection")
+         }
+         try stage("current-listing-reviewed-copy") {
+             try press(panel, "Choose image files…", renderer: renderer, failures: Self.imageFailures, timeout: 24)
+@@ -6817,8 +7376,7 @@
+             try reveal(checkbox, in: renderer)
+             checkbox.click()
+             try press(consent, "Confirm local image copy", renderer: renderer, failures: Self.imageFailures)
+-            _ = try waitElement(review.staticTexts.matching(identifier: "Reviewed public images copied locally"),
+-                                in: review, timeout: 48, failures: Self.imageFailures)
++            try freshExactHeading("Reviewed public images copied locally", in: review)
+             try require(try Data(contentsOf: destination) == Data(contentsOf: source), "copied bytes differ from their original")
+         }
+         try stage("current-listing-normal-quit") {
+@@ -6930,7 +7488,7 @@
+         let caller = project.appendingPathComponent(".github/workflows/mobile-preflight.yml")
+         let files = FileManager.default
+         let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"),
+-                                                           guided: true, acceptsCurrentProjectPicker: true)
++                                                           stopsAtOriginalRenderer: true)
+         try stage("current-initialization-project") {
+             let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true,
+                                          failures: Self.guidedWorkspaceFailures)
+@@ -7319,20 +7877,17 @@
+         executionTimeAllowance = 300
+         try beginCase(seconds: 300)
+         var launched: (XCUIApplication, XCUIElement, XCUIElement)?
+-        try stage("launch") { launched = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult")) }
++        try stage("launch") { launched = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true) }
+         guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary launch returned no original") }
+         try Self.exerciseStaticTextContentData()
+         let fixture = LocalFixture()
+         ownedFixture = fixture
+         try stage("fixture") { try fixture.prepare(.projectFields) }
+         try stage("project-open") {
+-            try press(renderer, "Open project folder", renderer: renderer)
+-            let sheet = try nativeSheet(window, title: "Choose a mobile project folder")
++            let sheet = try qualificationProjectPicker(window, renderer: renderer)
+             try goToFolder(sheet, path: fixture.projectPath)
+             try nativeOpen(sheet)
+-            _ = try waitElement(renderer.staticTexts.matching(NSPredicate(format: "title == %@", "Let’s get project ready.")), in: renderer,
+-                                failures: ["Static observation unavailable", "Only a partial static observation is available"])
+-            _ = try unique(renderer.staticTexts.matching(identifier: fixture.projectPath), "selected project path is not exact")
++            try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
+             _ = try waitForSnapshotIdentity(renderer.staticTexts.matching(identifier: "org.fixture.app"), in: renderer)
+             try fixture.assertUnchanged()
+         }
+@@ -7386,7 +7941,7 @@
+             try selected("Xcode project", relative: "ios/Example.xcodeproj")
+         }
+         try stage("field-metadata") {
+-            try press(renderer, "Metadata", renderer: renderer)
++            try press(renderer, "Store listing", renderer: renderer)
+             try browse("Store metadata folder", title: "Choose an existing metadata directory inside the project",
+                        relative: "metadata")
+         }
+@@ -7396,12 +7951,12 @@
+                        relative: "inputs/VERSION", cancel: true)
+         }
+         try stage("field-directory-cancel") {
+-            try press(renderer, "Metadata", renderer: renderer)
++            try press(renderer, "Store listing", renderer: renderer)
+             try browse("Store metadata folder", title: "Choose an existing metadata directory inside the project",
+                        relative: "metadata", cancel: true)
+         }
+         try stage("field-review") {
+-            try press(renderer, "Metadata", renderer: renderer)
++            try press(renderer, "Store listing", renderer: renderer)
+             try selected("Store metadata folder", relative: "metadata")
+             try settings("General")
+             try selected("Committed version file", relative: "inputs/VERSION")
+@@ -7450,7 +8005,7 @@
+             } else {
+                 profile = .sameBuild
+             }
+-            launched = try launchForJourney(profile: profile)
++            launched = try launchForJourney(profile: profile, guided: true, acceptsCurrentProjectPicker: true)
+         }
+         guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary launch returned no original") }
+         let fixture = LocalFixture()
+@@ -7458,21 +8013,17 @@
+         try stage("fixture") { try fixture.prepare() }
+ 
+         try stage("project-cancel") {
+-            try press(renderer, "Open project folder", renderer: renderer)
+-            let sheet = try nativeSheet(window, title: "Choose a mobile project folder")
++            let sheet = try qualificationProjectPicker(window, renderer: renderer)
+             try click(sheet.buttons.matching(identifier: "Cancel"), "native folder Cancel unavailable")
+             try waitGone(sheet)
+-            try dashboard(renderer)
++            _ = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true, timeout: 24)
+             try fixture.assertUnchanged()
+         }
+         try stage("project-open") {
+-            try press(renderer, "Open project folder", renderer: renderer)
+-            let sheet = try nativeSheet(window, title: "Choose a mobile project folder")
++            let sheet = try qualificationProjectPicker(window, renderer: renderer)
+             try goToFolder(sheet, path: fixture.projectPath)
+             try nativeOpen(sheet)
+-            _ = try waitElement(renderer.staticTexts.matching(NSPredicate(format: "title == %@", "Let’s get project ready.")), in: renderer,
+-                                failures: ["Static observation unavailable", "Only a partial static observation is available"])
+-            _ = try unique(renderer.staticTexts.matching(identifier: fixture.projectPath), "selected project path is not exact")
++            try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
+             // Fixed public fixture expectations only. Snapshot before the original
+             // wait; never inspect new AX values after its first failure.
+             let identity = renderer.staticTexts.matching(identifier: "org.fixture.app")
+@@ -7494,14 +8045,14 @@
+             let candidate = try field(renderer, "Candidate branch")
+             try require(candidate.value as? String == "main", "saved candidate branch was not loaded")
+             try replace(candidate, with: "qa-candidate", renderer: renderer)
+-            try press(renderer, "Metadata", renderer: renderer)
++            try press(renderer, "Store listing", renderer: renderer)
+             let locales = try waitElement(controls(renderer, [.group], label: "Android locales"), in: renderer)
+             try press(locales, "Add entry", renderer: renderer)
+             try replace(field(locales, "Android locales, entry 2"), with: "fr-FR", renderer: renderer)
+             // The SAME unsaved configuration must survive page navigation.
+             try press(renderer, "Project settings", renderer: renderer)
+             try require(field(renderer, "Candidate branch").value as? String == "qa-candidate", "navigation lost the branch draft")
+-            try press(renderer, "Metadata", renderer: renderer)
++            try press(renderer, "Store listing", renderer: renderer)
+             try require(field(renderer, "Android locales, entry 2").value as? String == "fr-FR", "navigation lost the locale draft")
+             try press(renderer, "Validate only", renderer: renderer)
+             _ = try waitElement(renderer.staticTexts.matching(NSPredicate(format: "value == %@", "Format validation complete")), in: renderer,
+@@ -7568,7 +8119,7 @@
+             try fixture.accept("workflows")
+         }
+         try stage("text") {
+-            try press(renderer, "Metadata", renderer: renderer)
++            try press(renderer, "Store listing", renderer: renderer)
+             let editor = try waitElement(named(renderer, "Configured public locale text")
+                 .containing(.button, identifier: "Validate text"), in: renderer)
+             try select(editor, label: "Saved platform / locale", value: "android / fr-FR", renderer: renderer)
+@@ -7638,7 +8189,7 @@
+         }
+         if includeImages {
+             try stage("images-cancel") {
+-                try press(renderer, "Metadata", renderer: renderer)
++                try press(renderer, "Store listing", renderer: renderer)
+                 let picker = try waitElement(named(renderer, "Localized screenshot and image import"), in: renderer)
+                 try select(picker, label: "Listing platform", value: "Android", renderer: renderer)
+                 try select(picker, label: "Listing language / locale", value: "fr-FR", renderer: renderer)
+@@ -7818,7 +8369,7 @@
+         executionTimeAllowance = 300
+         try beginCase(seconds: 300)
+         var launched: (XCUIApplication, XCUIElement, XCUIElement)?
+-        try stage("evidence-launch") { launched = try launchForJourney(profile: normalJourneyProfile(for: "release-evidence-test.xcresult")) }
++        try stage("evidence-launch") { launched = try launchForJourney(profile: normalJourneyProfile(for: "release-evidence-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true) }
+         guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary launch returned no original") }
+         let fixture = LocalFixture()
+         ownedFixture = fixture
+@@ -7857,17 +8408,14 @@
+                 "saved evidence acquired a prepared review or dispatch authority")
+         }
+         try stage("evidence-project-open") {
+-            try press(renderer, "Open project folder", renderer: renderer)
+-            let sheet = try nativeSheet(window, title: "Choose a mobile project folder")
++            let sheet = try qualificationProjectPicker(window, renderer: renderer)
+             try goToFolder(sheet, path: fixture.projectPath); try nativeOpen(sheet)
+-            _ = try waitElement(renderer.staticTexts.matching(NSPredicate(format: "title == %@", "Let’s get project ready.")), in: renderer,
+-                                failures: ["Static observation unavailable", "Only a partial static observation is available"])
+-            _ = try unique(renderer.staticTexts.matching(identifier: fixture.projectPath), "source project path differs")
++            try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
+             _ = try waitForSnapshotIdentity(renderer.staticTexts.matching(identifier: "org.fixture.app"), in: renderer)
+             try fixture.assertUnchanged()
+         }
+         try stage("evidence-real-picker") {
+-            try press(renderer, "Artifacts", renderer: renderer)
++            try press(renderer, "Build files", renderer: renderer)
+             let selected = try waitElement(controls(renderer, [.popUpButton, .comboBox], label: "Evidence stage", prefix: true), in: renderer)
+             try require(selected.value as? String == "Candidate", "initial evidence stage is not candidate")
+             try press(renderer, "Choose evidence folder", renderer: renderer)
+@@ -7893,8 +8441,8 @@
+             try select(renderer, label: "Release platform", value: "Android · Google Play", renderer: renderer)
+             _ = try waitStaticText(renderer, matching: .contains("Promote the original candidate to the configured external testing track without rebuilding it."))
+             try releaseSeparation() // No Prepare, consent or Dispatch click.
+-            try press(renderer, "Artifacts", renderer: renderer); try currentDocuments()
+-            try press(renderer, "Recovery", renderer: renderer)
++            try press(renderer, "Build files", renderer: renderer); try currentDocuments()
++            try press(renderer, "Recover work", renderer: renderer)
+             _ = try waitStaticText(renderer, matching: .contains(guidance))
+             _ = try unique(renderer.staticTexts.matching(identifier: warning), "shared recovery warning differs")
+             try require(renderer.staticTexts.matching(identifier: "No current saved-document guidance. Project recovery remains unassessed.").count == 0,
+@@ -7913,8 +8461,8 @@
+             try waitGone(sheet)
+             _ = try waitElement(renderer.staticTexts.matching(identifier: "Original operation cancelled and settled. No new result was accepted."), in: renderer, failures: failures)
+             try staleDocuments(); try releaseSeparation()
+-            try press(renderer, "Artifacts", renderer: renderer); try staleDocuments()
+-            try press(renderer, "Recovery", renderer: renderer)
++            try press(renderer, "Build files", renderer: renderer); try staleDocuments()
++            try press(renderer, "Recover work", renderer: renderer)
+             _ = try waitElement(renderer.staticTexts.matching(identifier: "No current saved-document guidance. Project recovery remains unassessed."), in: renderer)
+             _ = try waitElement(controls(renderer, [.disclosureTriangle, .button], label: "Previous guidance · stale · evidence", prefix: true), in: renderer)
+             try fixture.assertUnchanged()
+@@ -7939,7 +8487,7 @@
+         executionTimeAllowance = 300
+         try beginCase(seconds: 300)
+         var launched: (XCUIApplication, XCUIElement, XCUIElement)?
+-        try stage("workflow-refusal-launch") { launched = try launchForJourney(profile: normalJourneyProfile(for: "workflow-refusal-test.xcresult")) }
++        try stage("workflow-refusal-launch") { launched = try launchForJourney(profile: normalJourneyProfile(for: "workflow-refusal-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true) }
+         guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary launch returned no original") }
+         let fixture = LocalFixture()
+         ownedFixture = fixture
+@@ -7960,13 +8508,10 @@
+         }
+ 
+         try stage("workflow-refusal-project-open") {
+-            try press(renderer, "Open project folder", renderer: renderer)
+-            let sheet = try nativeSheet(window, title: "Choose a mobile project folder")
++            let sheet = try qualificationProjectPicker(window, renderer: renderer)
+             try goToFolder(sheet, path: fixture.projectPath)
+             try nativeOpen(sheet)
+-            _ = try waitElement(renderer.staticTexts.matching(NSPredicate(format: "title == %@", "Let’s get project ready.")), in: renderer,
+-                                failures: ["Static observation unavailable", "Only a partial static observation is available"])
+-            _ = try unique(renderer.staticTexts.matching(identifier: fixture.projectPath), "selected project path is not exact")
++            try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
+             _ = try waitForSnapshotIdentity(renderer.staticTexts.matching(identifier: "org.fixture.app"), in: renderer)
+             try fixture.assertUnchanged()
+         }
+@@ -8112,19 +8657,16 @@
+         executionTimeAllowance = 300
+         try beginCase(seconds: 300)
+         var launched: (XCUIApplication, XCUIElement, XCUIElement)?
+-        try stage("offline-launch") { launched = try launchForJourney(profile: normalJourneyProfile(for: "saved-checks-test.xcresult")) }
++        try stage("offline-launch") { launched = try launchForJourney(profile: normalJourneyProfile(for: "saved-checks-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true) }
+         guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary offline launch returned no original") }
+         let fixture = LocalFixture()
+         ownedFixture = fixture
+         try stage("offline-fixture") { try fixture.prepare() }
+         try stage("offline-project-open") {
+-            try press(renderer, "Open project folder", renderer: renderer)
+-            let sheet = try nativeSheet(window, title: "Choose a mobile project folder")
++            let sheet = try qualificationProjectPicker(window, renderer: renderer)
+             try goToFolder(sheet, path: fixture.projectPath)
+             try nativeOpen(sheet)
+-            _ = try waitElement(renderer.staticTexts.matching(NSPredicate(format: "title == %@", "Let’s get project ready.")), in: renderer,
+-                                failures: ["Static observation unavailable", "Only a partial static observation is available"])
+-            _ = try unique(renderer.staticTexts.matching(identifier: fixture.projectPath), "offline project path is not exact")
++            try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
+             _ = try waitForSnapshotIdentity(renderer.staticTexts.matching(identifier: "org.fixture.app"), in: renderer)
+             try fixture.assertUnchanged()
+         }
+@@ -8352,19 +8894,16 @@
+         try beginCase(seconds: 300)
+         let profile = try normalJourneyProfile(for: "saved-checks-test.xcresult")
+         var launched: (XCUIApplication, XCUIElement, XCUIElement)?
+-        try stage("recovery-idle-launch") { launched = try launchForJourney(profile: profile) }
++        try stage("recovery-idle-launch") { launched = try launchForJourney(profile: profile, guided: true, acceptsCurrentProjectPicker: true) }
+         guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary empty-recovery launch returned no original") }
+         let fixture = LocalFixture()
+         ownedFixture = fixture
+         try stage("recovery-idle-fixture") { try fixture.prepare() }
+         try stage("recovery-idle-project-open") {
+-            try press(renderer, "Open project folder", renderer: renderer)
+-            let sheet = try nativeSheet(window, title: "Choose a mobile project folder")
++            let sheet = try qualificationProjectPicker(window, renderer: renderer)
+             try goToFolder(sheet, path: fixture.projectPath)
+             try nativeOpen(sheet)
+-            _ = try waitElement(renderer.staticTexts.matching(NSPredicate(format: "title == %@", "Let’s get project ready.")), in: renderer,
+-                                failures: ["Static observation unavailable", "Only a partial static observation is available"])
+-            _ = try unique(renderer.staticTexts.matching(identifier: fixture.projectPath), "recovery inspection project path is not exact")
++            try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
+             _ = try waitForSnapshotIdentity(renderer.staticTexts.matching(identifier: "org.fixture.app"), in: renderer)
+             try fixture.assertUnchanged()
+         }
+@@ -8373,7 +8912,7 @@
+         let historical = "This retained observation is historical; it is not recovery permission for the current context."
+         var selected: XCUIElement?
+         try stage("recovery-idle-inspect") {
+-            try press(renderer, "Recovery", renderer: renderer)
++            try press(renderer, "Recover work", renderer: renderer)
+             let panel = try waitElement(named(renderer, "Inspect first, then review what can safely be recovered")
+                 .containing(.button, identifier: "Help: Project build-input recovery"), in: renderer)
+             selected = panel
+@@ -9734,8 +10273,446 @@
+         try require(raw.count <= 16 * 1024, "Android safe public result bound")
+         _ = try remaining(5)
+         print((candidateInputs ? "MRK_MACOS_ANDROID_CANDIDATE_INPUTS_UI=" : "MRK_MACOS_ANDROID_SIGNED_BUILD_UI=") + String(decoding: raw, as: UTF8.self))
++    }
++
++    @MainActor private func waitForOriginalListingObservation(_ scope: XCUIElement, contains label: String,
++                                                               timeout: TimeInterval) throws {
++        let query = scope.staticTexts.matching(NSPredicate(
++            format: "label CONTAINS %@ OR value CONTAINS %@ OR title CONTAINS %@", label, label, label))
++        try require(query.element(boundBy: 0).waitForExistence(timeout: try remaining(timeout)),
++                    "original listing readback did not return")
++        let count = query.count
++        try require((1...2).contains(count), "original listing readback is ambiguous")
++    }
++
++    @MainActor func testQualificationOriginalLocalGitRead() throws {
++        guard let project = ProcessInfo.processInfo.environment["MRK_READ_ONLY_GIT_PROJECT"],
++              project.range(of: #"^/private/tmp/mrk-normal-project-[A-Za-z0-9_]+/project$"#,
++                            options: .regularExpression) != nil,
++              let originalHead = ProcessInfo.processInfo.environment["MRK_READ_ONLY_GIT_HEAD"],
++              originalHead.range(of: #"^[0-9a-f]{12}$"#, options: .regularExpression) != nil else {
++            throw Refusal.condition("closed original Git read fixture unavailable")
++        }
++        let (app, window, renderer) = try freshNativeLaunchWithoutGuidedPickQuery()
++        try stage("git-read-project-and-route") {
++            let picker = try qualificationProjectPicker(window, renderer: renderer)
++            try goToFolder(picker, path: project)
++            try nativeOpen(picker)
++            try qualificationProjectReadback(project, renderer: renderer)
++            try freshNavigate("GitHub", heading: "Connect GitHub", window: window, renderer: renderer)
++        }
++        if named(renderer, "Local Git changes").count == 0 {
++            let tasks = try waitElement(named(renderer, "GitHub tasks"), in: renderer)
++            let tab = try waitElement(controls(tasks, [.tab, .radioButton, .button], label: "Connect"), in: tasks, enabled: true)
++            try reveal(tab, in: renderer)
++            tab.click()
++        }
++        let changes = try waitElement(named(renderer, "Local Git changes"), in: renderer, timeout: 22)
++        let status = try waitElement(named(renderer, "Local Git read status"), in: renderer, timeout: 20)
++        try stage("git-read-original-status") {
++            try press(status, "Check local Git access", renderer: renderer, timeout: 20)
++            try press(changes, "Refresh changes", renderer: renderer, timeout: 22)
++            try freshExactHeading("Local Git read finished", in: status)
++            try freshExactHeading("2 changed · 0 staged", in: changes)
++            let button = try waitElement(changes.buttons.matching(identifier: "Working changes"), in: changes)
++            try require(!button.isEnabled, "working diff was available without a selected path")
++        }
++        try stage("git-read-exact-ref") {
++            if changes.buttons.matching(identifier: "Read local branches").count == 0 {
++                try expand(changes, prefix: "Local branches", renderer: renderer)
++            }
++            try press(changes, "Read local branches", renderer: renderer, timeout: 20)
++            try freshExactHeading("main", in: changes, confirming: "Local references only; no fetch or online account check.")
++            try freshExactHeading(originalHead, in: changes)
++        }
++        try stage("git-read-exact-working-patch") {
++            let tracked = try waitElement(controls(changes, [.checkBox], label: "Select public/version.properties"),
++                                          in: changes, enabled: true, timeout: 20)
++            try reveal(tracked, in: renderer)
++            tracked.click()
++            try press(changes, "Working changes", renderer: renderer, timeout: 20)
++            let preview = try waitElement(named(changes, "Selected Git changes"), in: changes, timeout: 30)
++            let patch = NSMutableString()
++            for field in [preview.value as? String, preview.label, preview.title] {
++                if let field { patch.append(field) }
++            }
++            for text in preview.staticTexts.allElementsBoundByIndex.prefix(8) {
++                patch.append(try staticTextContent(text))
++            }
++            try require(patch.contains("-VERSION_NAME=1.0.0") && patch.contains("+VERSION_NAME=1.0.1"),
++                        "original tracked diff did not expose both exact source changes")
++        }
++        try stage("git-read-untracked-content-refusal") {
++            try press(changes, "Clear selection", renderer: renderer)
++            let untracked = try waitElement(controls(changes, [.checkBox], label: "Select qa-untracked.txt"),
++                                            in: changes, enabled: true, timeout: 20)
++            try reveal(untracked, in: renderer)
++            untracked.click()
++            try press(changes, "Working changes", renderer: renderer, timeout: 20)
++            try waitForOriginalListingObservation(changes, contains: "New, untracked file contents are not displayed here", timeout: 30)
++            try require(changes.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@",
++                "PRIVATE-TEST-FIXTURE-CONTENT-WITHHELD", "PRIVATE-TEST-FIXTURE-CONTENT-WITHHELD")).count == 0,
++                        "untracked fixture content appeared after refusal")
++        }
++        try qualificationShellQuit(app, window)
++    }
++
++    @MainActor private func qualificationWorkspaceFolder(_ key: String) throws -> String {
++        let folder = ProcessInfo.processInfo.environment[key] ?? ""
++        try require(folder.range(of: #"^/private/tmp/mrk-normal-project-[A-Za-z0-9_]+/MRK (Qualification Alpha|Qualification Beta)$"#, options: .regularExpression) != nil,
++                    "no admitted workspace fixture")
++        return folder
++    }
++
++    @MainActor private func qualificationOpenWorkspace(_ folder: String, window: XCUIElement, renderer: XCUIElement) throws {
++        let sheet = try qualificationProjectPicker(window, renderer: renderer)
++        try goToFolder(sheet, path: folder)
++        try nativeOpen(sheet)
++        try qualificationProjectReadback(folder, renderer: renderer)
++    }
++
++    @MainActor private func qualificationFinishWorkspace(_ app: XCUIApplication, _ window: XCUIElement) throws {
++        let sheet = try quitSheet(app, window)
++        try click(sheet.buttons.matching(identifier: "Quit"), "original workspace Quit unavailable")
++        try completeNormalQuit(app)
++        try acceptFinalScenario()
++    }
++
++    @MainActor func testQualifiedWorkspaceDrafts() throws {
++        continueAfterFailure = false
++        executionTimeAllowance = 300
++        try beginCase(seconds: 300)
++        let alpha = try qualificationWorkspaceFolder("MRK_QUALIFICATION_WORKSPACE_ALPHA")
++        let beta = try qualificationWorkspaceFolder("MRK_QUALIFICATION_WORKSPACE_BETA")
++        try require(alpha != beta, "workspace fixtures shared identity")
++        let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"),
++                                                           stopsAtOriginalRenderer: true)
++        let switcher = "Switch project; unsaved configuration, text and version drafts are retained"
++        try stage("multi-project-open") {
++            try qualificationOpenWorkspace(alpha, window: window, renderer: renderer)
++            try qualificationOpenWorkspace(beta, window: window, renderer: renderer)
++        }
++        try stage("multi-project-switch") {
++            try select(renderer, label: switcher, value: "MRK Qualification Alpha", renderer: renderer)
++            try qualificationProjectReadback(alpha, renderer: renderer)
++            try select(renderer, label: switcher, value: "MRK Qualification Beta", renderer: renderer)
++            try qualificationProjectReadback(beta, renderer: renderer)
++        }
++        try stage("multi-project-draft-a") {
++            try qualificationSettingsSearch("Candidate branch", renderer: renderer)
++            let field = try field(renderer, "Candidate branch")
++            try require(field.value as? String == "main", "Beta did not load the saved branch")
++            try replace(field, with: "qualification-beta", renderer: renderer)
++            try require(field.value as? String == "qualification-beta", "Beta draft did not change")
++        }
++        try stage("multi-project-draft-isolation") {
++            try select(renderer, label: switcher, value: "MRK Qualification Alpha", renderer: renderer)
++            try qualificationSettingsSearch("Candidate branch", renderer: renderer)
++            let field = try field(renderer, "Candidate branch")
++            try require(field.value as? String == "main", "Beta's draft crossed into Alpha")
++            try replace(field, with: "qualification-alpha", renderer: renderer)
++            try select(renderer, label: switcher, value: "MRK Qualification Beta", renderer: renderer)
++            try qualificationSettingsSearch("Candidate branch", renderer: renderer)
++            try require(self.field(renderer, "Candidate branch").value as? String == "qualification-beta",
++                        "Beta did not retain its own draft")
++            try select(renderer, label: switcher, value: "MRK Qualification Alpha", renderer: renderer)
++            try qualificationSettingsSearch("Candidate branch", renderer: renderer)
++            try require(self.field(renderer, "Candidate branch").value as? String == "qualification-alpha",
++                        "Alpha did not retain its own draft")
++        }
++        try stage("multi-project-quit") { try qualificationFinishWorkspace(app, window) }
++    }
++
++    @MainActor func testQualifiedWorkspaceStartDraft() throws {
++        continueAfterFailure = false
++        executionTimeAllowance = 300
++        try beginCase(seconds: 300)
++        let empty = try qualificationWorkspaceFolder("MRK_QUALIFICATION_WORKSPACE_ALPHA")
++        let suggested = try qualificationWorkspaceFolder("MRK_QUALIFICATION_WORKSPACE_BETA")
++        let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"),
++                                                           stopsAtOriginalRenderer: true)
++        try stage("new-draft-empty") {
++            try qualificationOpenWorkspace(empty, window: window, renderer: renderer)
++            let nav = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
++            try press(nav, "Project settings", renderer: renderer)
++            try press(renderer, "Start an empty draft", renderer: renderer, timeout: 24)
++            _ = try waitElement(renderer.buttons.matching(identifier: "Review & save…"), in: renderer)
++        }
++        try stage("new-draft-suggested") {
++            let nav = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
++            try press(nav, "Overview", renderer: renderer)
++            try qualificationOpenWorkspace(suggested, window: window, renderer: renderer)
++            try press(nav, "Project settings", renderer: renderer)
++            try press(renderer, "Prepare suggested draft", renderer: renderer, timeout: 24)
++            _ = try waitStaticText(renderer, matching: .contains("Inspect the proposed defaults and hints"))
++            _ = try waitElement(renderer.buttons.matching(identifier: "Use as an in-memory draft"), in: renderer, enabled: true, timeout: 10)
++        }
++        try stage("new-draft-adopt") {
++            try press(renderer, "Use as an in-memory draft", renderer: renderer)
++            _ = try waitElement(renderer.buttons.matching(identifier: "Review & save…"), in: renderer)
++        }
++        try stage("new-draft-quit") { try qualificationFinishWorkspace(app, window) }
+     }
+ 
++    @MainActor private func qualificationSettingsSearch(_ terms: String, renderer: XCUIElement) throws {
++        let nav = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
++        try press(nav, "Project settings", renderer: renderer)
++        let search = try waitElement(controls(renderer, [.searchField, .textField], label: "Search all configuration fields"),
++                                     in: renderer, enabled: true, timeout: 20)
++        try replace(search, with: terms, renderer: renderer)
++    }
++
++    @MainActor func testQualifiedShellMenus() throws {
++        let (app, window, renderer) = try qualificationShellLaunch()
++        try stage("shell-native-edit-menu") {
++            let bar = try unique(app.menuBars, "signed application menu bar was not unique")
++            try click(bar.menuBarItems.matching(identifier: "Edit"), "native Edit menu unavailable")
++            for name in ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"] {
++                _ = try unique(bar.menuItems.matching(identifier: name), "expected native Edit item unavailable")
++            }
++            app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
++        }
++        try stage("shell-native-quit-cancel") {
++            let sheet = try quitSheet(app, window)
++            try click(sheet.buttons.matching(identifier: "Cancel"), "original Quit cancel unavailable")
++            try waitGone(sheet)
++            _ = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true, timeout: 24)
++        }
++        try qualificationShellQuit(app, window)
++    }
++
++    @MainActor func testQualifiedVaultRecordReadback() throws {
++        projectRequireDiagnosticMethod = .persistentCredentials
++        projectRequireDiagnosticEmitted = false
++        defer { projectRequireDiagnosticMethod = nil }
++        continueAfterFailure = false
++        executionTimeAllowance = 300
++        try beginCase(seconds: 300)
++        let profile = try normalJourneyProfile(for: "persistence-test.xcresult")
++        let guided = profile == .currentCandidateOrdinary
++        let fixture = LocalFixture()
++        ownedFixture = fixture
++        try stage("persistence-admission") {
++            _ = try admittedJourneyApplication(profile: profile)
++            try fixture.admitDefaultVault() // Before any application launch.
++            try fixture.prepare(.persistentCredentials)
++        }
++        @MainActor func selectOriginalProject(_ window: XCUIElement, renderer: XCUIElement) throws {
++            if guided {
++                let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true, timeout: 24)
++                try reveal(opener, in: renderer)
++                opener.click()
++                let project = try waitForGuidedProjectPicker(window)
++                try goToFolder(project, path: fixture.projectPath)
++                try nativeOpen(project)
++                if renderer.staticTexts.matching(identifier: fixture.projectPath).count == 0 {
++                    try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
++                }
++            } else {
++                try press(renderer, "Open project folder", renderer: renderer)
++                let project = try nativeSheet(window, title: "Choose a mobile project folder")
++                try goToFolder(project, path: fixture.projectPath)
++                try nativeOpen(project)
++                let ready = renderer.staticTexts.matching(NSPredicate(format: "title == %@", "Let’s get project ready."))
++                _ = try waitElement(ready, in: renderer,
++                                    failures: ["Static observation unavailable", "Only a partial static observation is available"])
++            }
++            _ = try waitElement(renderer.staticTexts.matching(identifier: fixture.projectPath), in: renderer)
++            try press(renderer, guided ? "Signing & accounts" : "Credentials", renderer: renderer)
++        }
++        var launched: (XCUIApplication, XCUIElement, XCUIElement)?
++        try stage("persistence-launch") {
++            try fixture.assertDefaultVaultAbsent()
++            launched = try launchForJourney(profile: profile, guided: guided, acceptsCurrentProjectPicker: guided)
++        }
++        guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary launch returned no original") }
++        var selectedStorage: XCUIElement?
++        try stage("persistence-project") {
++            try selectOriginalProject(window, renderer: renderer)
++            _ = try waitStaticText(renderer, matching: .contains("Signing and Store accounts"))
++            selectedStorage = try waitElement(named(renderer, "Where your keys are kept controls"), in: renderer)
++        }
++        guard let storage = selectedStorage else { throw Refusal.condition("ordinary private-input controls missing") }
++        try stage("persistence-context") {
++            try select(storage, label: "Platform", value: "iOS", renderer: renderer)
++            try select(storage, label: "Release stage", value: "Candidate / internal testing", renderer: renderer)
++            try select(storage, label: "Input purpose", value: "Build / signing only", renderer: renderer)
++        }
++        try stage("persistence-open-uninitialized") {
++            try press(storage, "Open encrypted vault", renderer: renderer, failures: Self.privateInputFailures)
++            try privateStatus(storage, action: "open-vault")
++            _ = try waitElement(storage.staticTexts.matching(identifier: "Encrypted vault · uninitialized"), in: storage,
++                                failures: Self.privateInputFailures)
++            try fixture.assertDefaultVaultAbsent()
++            try privateRecordCount(storage, count: 0, assigned: 0)
++        }
++        try stage("persistence-project-and-initialize") {
++            try press(storage, "Review vault initialization…", renderer: renderer, failures: Self.privateInputFailures)
++            try privateStatus(storage, action: "prepare-initialize", phase: "preview")
++            let review = try privateReview(storage, title: "Create a new encrypted vault?", target: "New encrypted private-input vault")
++            try privateRecordCount(storage, count: 0, assigned: 0)
++            try fixture.assertUnchanged()
++            try press(review, "Create encrypted vault", renderer: renderer, failures: Self.privateInputFailures)
++            try privateStatus(storage, action: "initialize", mutation: true)
++            _ = try waitElement(storage.staticTexts.matching(identifier: "Encrypted vault · unlocked"), in: storage,
++                                failures: Self.privateInputFailures)
++            try fixture.acceptStore(.initialize)
++            try privateContext(storage, renderer: renderer, explicitlySubmit: true)
++            try privateRecordCount(storage, count: 0, assigned: 0)
++        }
++        for input in [PrivateInput.p12, .profile] {
++            try stage(input == .p12 ? "persistence-save-p12" : "persistence-save-profile") {
++                try choosePrivate(storage, window: window, renderer: renderer, fixture: fixture, input: input)
++                try savePrivate(storage, renderer: renderer, fixture: fixture, input: input, label: input.initialLabel,
++                                reviewTarget: "New \(input.rawValue.lowercased()) encrypted record")
++                try fixture.acceptStore(input == .p12 ? .saveP12 : .saveProfile)
++                _ = try privateRecord(storage, input: input, label: input.initialLabel, revision: 1, assigned: false, notChecked: true)
++                try privateRecordCount(storage, count: input == .p12 ? 1 : 2, assigned: input == .p12 ? 0 : 1)
++            }
++            try stage(input == .p12 ? "persistence-save-and-bind-p12" : "persistence-save-and-bind-profile") {
++                try assignPrivate(storage, renderer: renderer, fixture: fixture, input: input, label: input.initialLabel, revision: 1)
++            }
++        }
++        try stage("persistence-context-invalidation") {
++            try privateRecordCount(storage, count: 2, assigned: 2)
++            try select(storage, label: "Input purpose", value: "Store access only", renderer: renderer)
++            try privateContext(storage, renderer: renderer)
++            try privateRecordCount(storage, count: 2, assigned: 0)
++            try select(storage, label: "Input purpose", value: "Build / signing only", renderer: renderer)
++            try privateContext(storage, renderer: renderer)
++            try privateRecordCount(storage, count: 2, assigned: 0)
++            try fixture.assertStoreUnchanged()
++            for input in [PrivateInput.p12, .profile] {
++                try assignPrivate(storage, renderer: renderer, fixture: fixture, input: input, label: input.initialLabel, revision: 1)
++            }
++        }
++        try stage("persistence-lock-reopen-rebind") {
++            try lockPrivateVault(storage, renderer: renderer, fixture: fixture)
++            try reopenPrivateVault(storage, renderer: renderer, fixture: fixture)
++            for input in [PrivateInput.p12, .profile] {
++                try assignPrivate(storage, renderer: renderer, fixture: fixture, input: input, label: input.initialLabel, revision: 1)
++            }
++        }
++        try stage("persistence-replacement-cancel") {
++            let row = try privateRecord(storage, input: .p12, label: PrivateInput.p12.initialLabel, revision: 1, assigned: true)
++            let index = try privateRecordIndex(row, input: .p12, label: PrivateInput.p12.initialLabel)
++            try choosePrivate(storage, window: window, renderer: renderer, fixture: fixture, input: .p12,
++                replacement: "Replace item \(index) · \(PrivateInput.p12.initialLabel) · revision 1", cancel: true)
++            // The cancelled original owns a vault lease. Its STOP deliberately
++            // retires the entire session, not just the selected assignment.
++            _ = try waitElement(storage.staticTexts.matching(identifier: "Storage closed"), in: storage,
++                                timeout: 48, failures: Self.privateInputFailures)
++            try privateStatus(storage, action: "choose-file")
++            try privateRecordCount(storage, count: 0, assigned: 0)
++            try fixture.assertStoreUnchanged()
++            try reopenPrivateVault(storage, renderer: renderer, fixture: fixture)
++        }
++        try stage("persistence-replace-current-record") {
++            let row = try privateRecord(storage, input: .p12, label: PrivateInput.p12.initialLabel, revision: 1, assigned: false)
++            let index = try privateRecordIndex(row, input: .p12, label: PrivateInput.p12.initialLabel)
++            try choosePrivate(storage, window: window, renderer: renderer, fixture: fixture, input: .p12,
++                replacement: "Replace item \(index) · \(PrivateInput.p12.initialLabel) · revision 1")
++            try savePrivate(storage, renderer: renderer, fixture: fixture, input: .p12, label: "Synthetic distribution replacement",
++                reviewTarget: "\(PrivateInput.p12.rawValue) · \(PrivateInput.p12.initialLabel) · item \(index) · revision 1", replacement: true)
++            try fixture.acceptStore(.replaceP12)
++            try privateRecordCount(storage, count: 2, assigned: 0)
++            _ = try privateRecord(storage, input: .p12, label: "Synthetic distribution replacement", revision: 2, assigned: false, notChecked: true)
++            try assignPrivate(storage, renderer: renderer, fixture: fixture, input: .p12, label: "Synthetic distribution replacement", revision: 2)
++        }
++        try stage("persistence-delete-and-quit") {
++            // Cancel/reopen cleared both bindings. Reassess and bind this same
++            // persisted profile so Delete must revoke a live assignment too.
++            try assignPrivate(storage, renderer: renderer, fixture: fixture, input: .profile,
++                              label: PrivateInput.profile.initialLabel, revision: 1)
++            try privateRecordCount(storage, count: 2, assigned: 2)
++            let row = try privateRecord(storage, input: .profile, label: PrivateInput.profile.initialLabel, revision: 1, assigned: true)
++            let index = try privateRecordIndex(row, input: .profile, label: PrivateInput.profile.initialLabel)
++            try press(row, "Review removal…", renderer: renderer, failures: Self.privateInputFailures)
++            try privateStatus(storage, action: "prepare-delete", phase: "preview")
++            let review = try privateReview(storage, title: "Remove this encrypted copy?",
++                target: "\(PrivateInput.profile.rawValue) · \(PrivateInput.profile.initialLabel) · item \(index) · revision 1")
++            try fixture.assertStoreUnchanged()
++            try press(review, "Remove encrypted copy", renderer: renderer, failures: Self.privateInputFailures)
++            try privateStatus(storage, action: "commit", mutation: true)
++            try fixture.acceptStore(.deleteProfile)
++            try privateRecordCount(storage, count: 1, assigned: 1)
++            _ = try privateRecord(storage, input: .p12, label: "Synthetic distribution replacement", revision: 2, assigned: true)
++            try lockPrivateVault(storage, renderer: renderer, fixture: fixture, preservedMutation: true)
++            let sheet = try quitSheet(app, window)
++            try click(sheet.buttons.matching(identifier: "Quit"), "normal affirmative Quit unavailable")
++            try completeNormalQuit(app)
++            try fixture.assertStoreUnchanged()
++        }
++        var restarted: (XCUIApplication, XCUIElement, XCUIElement)?
++        try stage("persistence-restart-launch") {
++            try retainPersistenceLifetimeForRestart(app, fixture: fixture)
++            restarted = try launchForJourney(profile: profile, guided: guided, acceptsCurrentProjectPicker: guided)
++        }
++        guard let (restartedApp, restartedWindow, restartedRenderer) = restarted else {
++            throw Refusal.condition("second ordinary launch returned no original")
++        }
++        var restartedStorage: XCUIElement?
++        try stage("persistence-restart-unlock") {
++            try fixture.assertStoreUnchanged()
++            try selectOriginalProject(restartedWindow, renderer: restartedRenderer)
++            let storage = try waitElement(named(restartedRenderer, "Where your keys are kept controls"), in: restartedRenderer)
++            restartedStorage = storage
++            _ = try waitElement(storage.staticTexts.matching(identifier: "Storage closed"), in: storage,
++                                failures: Self.privateInputFailures)
++            try privateRecordCount(storage, count: 0, assigned: 0)
++            try select(storage, label: "Platform", value: "iOS", renderer: restartedRenderer)
++            try select(storage, label: "Release stage", value: "Candidate / internal testing", renderer: restartedRenderer)
++            try select(storage, label: "Input purpose", value: "Build / signing only", renderer: restartedRenderer)
++            // Same default vault/provider/helper, never a second Initialize or
++            // fixture admission. Opening must be locked with no exposed rows.
++            try openAndUnlockPrivateVault(storage, renderer: restartedRenderer)
++            // Unlock normally submits the already-requested context. Wait for
++            // that acknowledgement; another Submit would clear stale state and
++            // obscure whether ordinary UI automatically assessed or assigned it.
++            try privateContext(storage, renderer: restartedRenderer)
++            try privateRecordCount(storage, count: 1, assigned: 0)
++            _ = try privateRecord(storage, input: .p12, label: "Synthetic distribution replacement", revision: 2,
++                                  assigned: false, notChecked: true)
++            try fixture.assertStoreUnchanged()
++        }
++        guard let storageAfterRestart = restartedStorage else { throw Refusal.condition("restarted private-input controls missing") }
++        try stage("persistence-restart-rebind-and-quit") {
++            try assignPrivate(storageAfterRestart, renderer: restartedRenderer, fixture: fixture, input: .p12,
++                              label: "Synthetic distribution replacement", revision: 2)
++            try privateRecordCount(storageAfterRestart, count: 1, assigned: 1)
++            try lockPrivateVault(storageAfterRestart, renderer: restartedRenderer, fixture: fixture)
++            let sheet = try quitSheet(restartedApp, restartedWindow)
++            try click(sheet.buttons.matching(identifier: "Quit"), "second normal affirmative Quit unavailable")
++            try completeNormalQuit(restartedApp)
++            try fixture.assertStoreUnchanged()
++            try fixture.closeOriginals(); ownedFixture = nil
++        }
++        // Original XCTest counts/exit and independent native-owner evidence are
++        // still required. Same installed app restart only, not upgrade/signing.
++        try acceptPersistenceRestart()
++        print("MRK_MACOS_NORMAL_PERSISTENCE_UI=initialize-save-assess-bind-context-lock-reopen-rebind-replace-delete-restart-unlock-reassess-rebind;appRestart=passed;ordinaryLifetimes=2;cleanExitStatus=unavailable;allWorkerFinality=unavailable;fixtures=retained-for-disposable-job-retirement")
++    }
++
++    @MainActor func testQualificationPickerCancelThenOpen() throws {
++        let (app, window, renderer) = try freshNativeLaunchWithoutGuidedPickQuery()
++        try stage("batch-project-cancel") {
++            let choice = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true)
++            let originalLabel = choice.label
++            let picker = try qualificationProjectPicker(window, renderer: renderer)
++            try click(picker.buttons.matching(identifier: "Cancel"), "original project Cancel unavailable")
++            try waitGone(picker)
++            let restored = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true)
++            try require(restored.label == originalLabel, "cancel changed original project admission")
++        }
++        let fixture = try qualificationOpenFixture(window, renderer)
++        try qualificationShellQuit(app, window)
++        try stage("batch-project-post-quit-custody") {
++            try fixture.assertUnchanged()
++            try fixture.closeOriginals()
++            ownedFixture = nil
++        }
++    }
++
+     override func tearDown() async throws {
+         var cleanupFailure: Error?
+         do {
