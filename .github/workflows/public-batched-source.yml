@@ -1,0 +1,46 @@
+name: Qualification source regressions
+on:
+  push:
+    branches: [verify/batched-0213-feature-coverage]
+    paths: ['.github/workflows/public-batched-source.yml', 'verification/batch/ProtectedCliDiagnostic.patch']
+permissions:
+  contents: read
+jobs:
+  cli:
+    if: >-
+      github.repository_id == '1474053971' && github.actor == 'Apdelrahman1911' &&
+      github.event.repository.private == false && github.event_name == 'push' &&
+      github.ref == 'refs/heads/verify/batched-0213-feature-coverage'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: sandbox
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: c1c5af9ace667778812136dd8f2fe0bb3324469f
+          path: product
+          persist-credentials: false
+      - name: Verify the CLI reply fix and original service grant contracts
+        working-directory: product/desktop/src-tauri
+        run: |
+          set -euo pipefail
+          file=desktop/src-tauri/src/installed_cli_version_edit.rs
+          patch="$GITHUB_WORKSPACE/sandbox/verification/batch/ProtectedCliDiagnostic.patch"
+          [[ $(git rev-parse HEAD) == c1c5af9ace667778812136dd8f2fe0bb3324469f ]]
+          [[ $(git rev-parse 'HEAD^{tree}') == abc9e6a2a0c2b9fa4e66d0e03ccb88558df43105 ]]
+          git -C "$GITHUB_WORKSPACE/product" apply --check --whitespace=error-all "$patch"
+          git -C "$GITHUB_WORKSPACE/product" apply "$patch"
+          [[ $(git -C "$GITHUB_WORKSPACE/product" diff --name-only) == "$file" ]]
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-dev
+          rustup toolchain install 1.98.1 --profile minimal --no-self-update
+          export CARGO_INCREMENTAL=0
+          export CARGO_PROFILE_TEST_DEBUG=0
+          cargo +1.98.1 test --locked --lib --no-default-features installed_cli::version_edit::tests -- --nocapture
+          cargo +1.98.1 test --locked --lib --no-default-features service_version_edit_application::tests -- --nocapture
+          cargo +1.98.1 check --locked --bin mrk --no-default-features --features installed-cli

@@ -1,0 +1,105 @@
+diff --git a/desktop/src-tauri/src/installed_cli_version_edit.rs b/desktop/src-tauri/src/installed_cli_version_edit.rs
+index aa476257..9ebf3a00 100644
+--- a/desktop/src-tauri/src/installed_cli_version_edit.rs
++++ b/desktop/src-tauri/src/installed_cli_version_edit.rs
+@@ -99,13 +99,18 @@ fn output(
+     response: &p::Response,
+     q: &edit::Query,
+     submitted: Option<(&Id, &Id, &Id)>,
++    preparation: Option<&prepare::Selection>,
+     json: bool,
+ ) -> Result<(u8, Vec<u8>), Error> {
+     if let p::ResponseBody::Error(e) = response.response {
+         return Err(e);
+     }
+     if let p::ResponseBody::VersionEditPreparation(status)=&response.response{
+-        if submitted.is_some()||status.origin!=*q||response.service_instance!=q.service_instance{return Err(Error::StateUnknown)}
++        if submitted.is_some() || status.origin != *q || response.service_instance != q.service_instance
++            || preparation.is_some_and(|expected| &status.selection != expected)
++        {
++            return Err(Error::StateUnknown);
++        }
+         status.validate()?;
+         let code=match status.phase{prepare::Phase::Unknown=>6,prepare::Phase::Stopping=>5,_=>0};
+         let bytes=if json{let mut b=p::encode_response(response)?;b.push(b'\n');b}else{
+@@ -119,7 +124,8 @@ fn output(
+         return Err(Error::StateUnknown);
+     };
+     status.validate()?;
+-    if status.origin != *q
++    if preparation.is_some()
++        || status.origin != *q
+         || response.service_instance != q.service_instance
+         || submitted.is_some_and(|(grant, session, plan)| {
+             &status.grant_id != grant
+@@ -225,13 +231,11 @@ fn execute(options: Parsed) -> Result<(u8, Vec<u8>), Error> {
+                 request: body,
+             };
+             let response = rt.block_on(crate::installed_cli_ipc::request(&path, &request))?;
+-            if let Some(expected)=&preparing{
+-                if !matches!(&response.response,p::ResponseBody::VersionEditPreparation(s) if &s.selection==expected){return Err(Error::StateUnknown)}
+-            }
+             output(
+                 &response,
+                 &q,
+                 submitted.as_ref().map(|(a, b, c)| (a, b, c)),
++                preparing.as_ref(),
+                 options.json,
+             )
+         })();
+@@ -305,10 +309,10 @@ mod tests {
+             &s.review.original.session_id,
+             &s.review.original.plan_token,
+         ));
+-        assert_eq!(output(&response, &q, expected, true).unwrap().0, 0);
++        assert_eq!(output(&response, &q, expected, None, true).unwrap().0, 0);
+         let mut foreign = q.clone();
+         foreign.request_id = id('c');
+-        assert!(output(&response, &foreign, expected, true).is_err());
++        assert!(output(&response, &foreign, expected, None, true).is_err());
+         assert!(output(
+             &response,
+             &q,
+@@ -317,6 +321,7 @@ mod tests {
+                 &s.review.original.session_id,
+                 &s.review.original.plan_token
+             )),
++            None,
+             true
+         )
+         .is_err());
+@@ -324,7 +329,7 @@ mod tests {
+         unknown.phase = edit::Phase::Unknown;
+         unknown.settlement = p::Settlement::Unknown;
+         response.response = p::ResponseBody::VersionEditRequest(unknown);
+-        let (code, bytes) = output(&response, &q, None, false).unwrap();
++        let (code, bytes) = output(&response, &q, None, None, false).unwrap();
+         assert_eq!(code, 6);
+         assert!(String::from_utf8(bytes)
+             .unwrap()
+@@ -400,14 +405,20 @@ mod tests {
+             version:p::VERSION,request_id:id('9'),service_instance:q.service_instance.clone(),
+             client_id:id('a'),session_id:id('b'),response:p::ResponseBody::VersionEditPreparation(s.clone()),
+         };
+-        assert!(output(&response, &q, None, true).is_ok());
+-        let text=String::from_utf8(output(&response,&q,None,false).unwrap().1).unwrap();
++        assert!(output(&response, &q, None, Some(&s.selection), true).is_ok());
++        let text = String::from_utf8(output(&response, &q, None, None, false).unwrap().1).unwrap();
+         assert!(text.contains("does not save") && text.contains("allow this exact Save once"));
+         let mut foreign=q.clone();foreign.request_id=id('d');
+-        assert!(output(&response,&foreign,None,true).is_err());
+-        assert!(output(&response,&q,Some((&id('4'),&id('5'),&id('8'))),true).is_err());
++        assert!(output(&response, &foreign, None, None, true).is_err());
++        assert!(output(&response, &q, Some((&id('4'), &id('5'), &id('8'))), None, true).is_err());
++        let different = prepare::Selection::Reserved { reservation_id: id('e') };
++        assert_eq!(output(&response, &q, None, Some(&different), true).unwrap_err(), Error::StateUnknown);
++        response.response = p::ResponseBody::Error(Error::AccessDenied);
++        assert_eq!(output(&response, &q, None, Some(&s.selection), true).unwrap_err(), Error::AccessDenied);
++        response.response = p::ResponseBody::VersionEditRequest(status());
++        assert_eq!(output(&response, &q, None, Some(&s.selection), true).unwrap_err(), Error::StateUnknown);
+         let mut lost=s;lost.phase=prepare::Phase::Unknown;lost.settlement=p::Settlement::Unknown;
+         response.response=p::ResponseBody::VersionEditPreparation(lost);
+-        assert_eq!(output(&response,&q,None,true).unwrap().0,6);
++        assert_eq!(output(&response, &q, None, None, true).unwrap().0, 6);
+     }
+ }

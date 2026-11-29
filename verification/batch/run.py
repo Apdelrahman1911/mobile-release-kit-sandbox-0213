@@ -23,6 +23,7 @@ GROUPS = {
         ("config-rollback", "testQualificationOriginalConfigurationRollback", ["W12", "R02"]),
         ("switch-drafts", "testQualifiedWorkspaceDrafts", ["W07", "W08"]),
         ("new-draft", "testQualifiedWorkspaceStartDraft", ["W09"]),
+        ("metadata-title", "testBatchedAndroidTitleSave", ["M02"]),
         ("listing-copy", "testCurrentListingImageCopy", ["M04"]),
         ("initialization", "testCurrentReleaseInitialization", ["W10"]),
     ],
@@ -38,6 +39,7 @@ GROUPS = {
         ("git-index-commit", "testBatchedGitIndexAndCommit", ["G02", "G04"]),
         ("workflow-refusal", "testSyntheticProjectManagedWorkflowRefusal", ["G13", "G14"]),
         ("artifact-inspection", "testCurrentArtifactByteInspection", ["T14"]),
+        ("saved-release-evidence", "testSyntheticProjectSavedReleaseEvidence", ["T14", "T15"]),
         ("version-recovery", "testBatchedSavedVersionRecovery", ["R01"]),
     ],
     "mobile-builds": [
@@ -65,8 +67,8 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
-    "workspace": {"picker", "config-save", "config-rollback", "listing-copy", "initialization"},
-    "local-operations": {"git-writes", "artifact-inspection", "version-recovery"},
+    "workspace": {"config-save", "switch-drafts", "new-draft", "metadata-title", "listing-copy", "initialization"},
+    "local-operations": {"cli-prepare", "local-git", "git-writes", "git-index-commit", "artifact-inspection", "saved-release-evidence"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "isolated-vault": {"idle-recovery", "vault-records"},
 }
@@ -131,7 +133,8 @@ def bounded_trace(content, method, returncode):
 
 
 VISUALS = {"initialization": "MRK-BATCH-initialization",
-           "artifact-inspection": "MRK-BATCH-artifact-structure"}
+           "artifact-inspection": "MRK-BATCH-artifact-structure",
+           "listing-copy": "MRK-BATCH-listing-consent"}
 
 
 def export_visual(case, album, work, result_dir, env):
