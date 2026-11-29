@@ -965,7 +965,28 @@ def observe(work, action, media, suite):
         facts["lockPreservedExactVault"] = True
         ui.qualification_step = "vault-reopen-unlock-same-custody"
         click_original("Open encrypted vault", region=storage)
-        await_status("Encrypted vault · locked")
+        locked = ui.selector("Encrypted vault · locked", region=storage)
+        try:
+            observation = ui.command("element.wait", selector=locked, state="present", timeout_ms=10000)
+        except Exception as error:
+            if (getattr(error, "status", None), getattr(error, "code", None)) not in {
+                (404, "element_not_found"), (408, "condition_timeout")
+            }:
+                raise
+            ui.qualification_step = "vault-read-original-status-after-reopen"
+            click_original("Check storage status", region=storage)
+            for badge in ("Storage closed", "Encrypted vault · locked", "Encrypted vault · interrupted",
+                          "Encrypted vault · unlocked", "Encrypted vault · uninitialized"):
+                selector = ui.selector(badge, region=storage)
+                found = ui.command("element.find", selector=selector)
+                if len(found["nodes"]) == 1:
+                    ui.original_node(badge, found)
+                    facts["reopenVisibleOriginalState"] = badge
+            observation = ui.command("element.wait", selector=locked, state="present", timeout_ms=10000)
+        ui.original_node("original vault locked readback", observation)
+        need(read_vault_state() == initial, "reopen-locked-changed-vault-identity")
+        facts["sameVaultReopenedLocked"] = True
+        ui.qualification_step = "vault-original-explicit-unlock"
         click_original("Unlock vault")
         await_status("Encrypted vault · unlocked")
         need(read_vault_state() == initial and all(file_hash(project / path) == digest for path, digest in original.items()),
