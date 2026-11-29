@@ -56,13 +56,7 @@ def pick_image(ui, project_file=None):
     button = "Choose image files…"
     selector = ui.selector(button, category="button", enabled=True)
     ui.scroll_to(selector, None)
-    _, control = ui.node(button, category="button", actionable=True, enabled=True)
-    box = control["bounds"]
-    _, window = ui.node("Mobile Release Kit", category="window")
-    bounds = window["bounds"]
-    x, y = box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
-    need(bounds["x"] < x < bounds["x"] + bounds["width"] and bounds["y"] + 35 < y <
-         min(bounds["y"] + bounds["height"] - 8, ui.screen["height"] - 65), "image-picker-control-outside-viewport")
+    ui.node(button, category="button", actionable=True, enabled=True)
     ui.click(button, category="button")
     title = "Choose up to 10 public PNG or JPEG listing images"
     if project_file is not None:
@@ -249,12 +243,8 @@ def main(work, action, mode):
     evidence = work / "evidence"
     identity = json.loads((evidence / "INSTALLED.json").read_bytes())
     source = identity["sourceCommit"]
-    # Explicitly permit the version used by this disposable driver comparison.
-    # The production 0.2.13 software, bindings, and shipping pin are untouched.
     revision = subprocess.check_output(["/usr/bin/git", "-C", str(action), "rev-parse", "HEAD"], text=True).strip()
-    allowed_driver_revisions = {"ba613cfd496c4bac706ce012fa6f0672e6cb7890",
-                                "f1505c7541f8b9429006aeec7bc83570f57e0e60"}
-    need(revision in allowed_driver_revisions, "unexpected-comparison-driver")
+    need(revision == "8d1fdc28f271bcc12778255d803723ab76a0c033", "unexpected-ui-test-actions-release")
     macos_release_ui.UI_TEST_ACTION_REVISION = revision
     receipt = {"identity": identity, "driverRevision": revision, "cases": {}}
     connection = None

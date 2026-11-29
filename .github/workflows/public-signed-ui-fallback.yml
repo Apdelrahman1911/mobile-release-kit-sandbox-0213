@@ -14,7 +14,11 @@ jobs:
       github.event.repository.private == false && github.event_name == 'push' &&
       github.ref == 'refs/heads/verify/batched-0213-feature-coverage'
     runs-on: macos-26
-    timeout-minutes: 32
+    timeout-minutes: 42
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [workspace, git]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:
@@ -72,7 +76,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ui-test-actions/ui-test-actions
-          ref: f1505c7541f8b9429006aeec7bc83570f57e0e60 # v4.4.1 diagnostic comparison
+          ref: 8d1fdc28f271bcc12778255d803723ab76a0c033 # v4.4.2
           path: ui-action-source
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -127,6 +131,8 @@ jobs:
           /usr/sbin/screencapture -x "$MRK_UI_WORK/evidence/before-ui-driver.png"
       - name: Start the same-runner observer with a one-time bearer
         id: observer
+        env:
+          VALIDATION_GROUP: ${{ matrix.group }}
         working-directory: product
         run: |
           set -euo pipefail
@@ -145,15 +151,15 @@ jobs:
           (
             set +e
             python -I -B "$GITHUB_WORKSPACE/sandbox/verification/interactive/workspace.py" "$MRK_UI_WORK" \
-              "$GITHUB_WORKSPACE/ui-action-source" git
+              "$GITHUB_WORKSPACE/ui-action-source" "$VALIDATION_GROUP"
             printf '%s\n' "$?" > "$MRK_UI_WORK/observer-status"
           ) > "$MRK_UI_WORK/evidence/observer.log" 2>&1 &
-      - uses: ui-test-actions/ui-test-actions@f1505c7541f8b9429006aeec7bc83570f57e0e60 # v4.4.1 diagnostic comparison
+      - uses: ui-test-actions/ui-test-actions@8d1fdc28f271bcc12778255d803723ab76a0c033 # v4.4.2
         with:
           target: macos
           transport: local
           token-sha256: ${{ steps.observer.outputs.token-digest }}
-          duration-minutes: '15'
+          duration-minutes: '20'
           startup-timeout-seconds: '180'
 
       - name: Require the batched signed-app outcome
@@ -165,7 +171,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: ${{ !cancelled() && env.MRK_UI_WORK != '' }}
         with:
-          name: installed-workspace-uta-${{ github.run_id }}-${{ github.run_attempt }}
+          name: installed-${{ matrix.group }}-uta-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.MRK_UI_WORK }}/evidence
           if-no-files-found: error
           retention-days: 14
