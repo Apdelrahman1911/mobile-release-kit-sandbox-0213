@@ -53,7 +53,7 @@ GROUPS = {
         ("android-sources", "testSyntheticProjectAndroidSourceSelection", ["T02"]),
     ],
     "vault-discard": [
-        ("vault-discard", "testQualifiedVaultDiscardReadback", ["V01"]),
+        ("vault-discard", "testQualifiedVaultDiscardReadback", ["V01", "V02"]),
     ],
     "isolated-vault": [
         ("vault-records", "testQualifiedVaultRecordReadback", ["V01", "V02", "V03", "V04", "V08"]),
@@ -75,8 +75,8 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
-    "workspace": {"picker", "config-save", "config-rollback", "listing-copy", "initialization"},
-    "local-operations": {"git-writes", "artifact-inspection", "version-recovery"},
+    "workspace": {"metadata-title", "listing-copy", "initialization-pins", "initialization"},
+    "local-operations": {"offline", "cli-prepare", "local-git", "git-init", "git-writes", "git-index-commit", "artifact-inspection"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "vault-discard": {"vault-discard"},
     "isolated-vault": {"vault-records"},

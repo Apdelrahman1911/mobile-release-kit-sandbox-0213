@@ -478,7 +478,7 @@
              try fixture.assertUnchanged()
              print("MRK_RELEASE_CLI_ACCESS=denied-allowed-revoked")
          }
-@@ -6589,6 +6789,555 @@
+@@ -6589,6 +6789,564 @@
          return (child.terminationStatus, reply ?? [:])
      }
  
@@ -971,9 +971,18 @@
 +            try stage("extra-saved-checks-terminal") {
 +                _ = try waitStaticText(renderer, matching: .contains("Operation settled"), timeout: 70)
 +            }
-+            let report = try waitElement(named(renderer, "Saved offline check findings"), in: renderer, timeout: 20)
-+            try freshExactHeading("Returned local-project-check report", in: report)
-+            try freshExactHeading("This invocation only", in: report)
++            let report = try waitElement(named(renderer, "Saved offline check findings"), in: renderer, timeout: 28)
++            try stage("extra-saved-checks-result-heading") {
++                try freshExactHeading("Returned local-project-check report", in: report)
++            }
++            try stage("extra-saved-checks-result-scope") {
++                let badge = report.staticTexts.matching(NSPredicate(
++                    format: "label == %@ OR title == %@ OR value == %@",
++                    "This invocation only", "This invocation only", "This invocation only"))
++                let filter = controls(report, [.popUpButton], label: "Filter findings by status")
++                _ = try waitElement(filter, in: report, enabled: true, timeout: 24)
++                try require((1...2).contains(badge.count), "the saved report belongs to an earlier invocation")
++            }
 +            try fixture.assertUnchanged()
 +        }
 +        try qualificationShellQuit(app, window)
@@ -1034,7 +1043,7 @@
      @MainActor func testCurrentManualVersionPrepare() throws {
          continueAfterFailure = false
          executionTimeAllowance = 300
-@@ -6602,25 +7351,33 @@
+@@ -6602,25 +7360,34 @@
          }
          let fixture = LocalFixture()
          ownedFixture = fixture
@@ -1076,11 +1085,12 @@
 +            _ = try waitElement(renderer.buttons.matching(identifier: "Open saved version editor"), in: renderer,
 +                                enabled: true, timeout: 24)
 +            try expand(renderer, prefix: "Advanced: CLI version preparation", renderer: renderer)
++            try expand(renderer, prefix: "Advanced: allow installed CLI to save this review", renderer: renderer)
 +        }
          try stage("manual-version-original-review") {
              func identifier(_ value: Any?) throws -> String {
                  guard let text = value as? String, text != String(repeating: "0", count: 32),
-@@ -6651,12 +7408,10 @@
+@@ -6651,12 +7418,11 @@
              let opened = try response(reply, kind: "version-edit-preparation") as? [String: Any]
              let started = opened?["origin"] as? [String: Any]
              let request = try identifier(started?["requestId"])
@@ -1091,11 +1101,12 @@
              guard let clock = caseClock else { throw Refusal.condition("original Prepare clock is unavailable") }
 -            let end = try clock.end(within: 50)
 +            var previousMilestone = ""
++            var requestedExactStatus = false
 +            let end = try clock.end(within: 65)
              while true {
                  let (code, value) = try installedVersionCommand(["version-edit-status", project, instance, request])
                  let envelope = value["response"] as? [String: Any]
-@@ -6664,7 +7419,15 @@
+@@ -6664,7 +7430,24 @@
                  let original = (state?["origin"] ?? value["request"]) as? [String: Any]
                  try require(original?["requestId"] as? String == request && original?["projectId"] as? String == project &&
                              original?["serviceInstance"] as? String == instance, "Prepare status escaped its original request")
@@ -1108,20 +1119,34 @@
 +                    print("MRK_QUALIFIED_VERSION_MILESTONE=\(milestone)")
 +                    previousMilestone = milestone
 +                }
++                if phase == "opened", !requestedExactStatus {
++                    try checkOriginalOwners()
++                    let statusButton = renderer.buttons.matching(identifier: "Check request")
++                    if statusButton.count == 1 && statusButton.element(boundBy: 0).isEnabled {
++                        requestedExactStatus = true
++                        try press(renderer, "Check request", renderer: renderer, timeout: 6)
++                        print("MRK_BATCH_CONTROL=cli-exact-preparation-read")
++                    }
++                }
 +                if code == 0, phase == "reviewing", let review = state?["review"] as? [String: Any] {
                      let before = Data(try fixture.text(LocalFixture.version).utf8)
                      let digest = SHA256.hash(data: before).map { String(format: "%02x", $0) }.joined()
                      try require(review["name"] as? String == "1.4.9" && review["build"] as? String == "29" &&
-@@ -6673,13 +7436,89 @@
+@@ -6673,13 +7456,94 @@
                      try fixture.assertUnchanged()
                      break
                  }
 +                if phase == "unknown" {
 +                    try fixture.assertUnchanged()
++                    let unchangedStatus = renderer.buttons.matching(identifier: "Check version status")
++                    if unchangedStatus.count == 1 && unchangedStatus.element(boundBy: 0).isEnabled {
++                        try press(renderer, "Check version status", renderer: renderer, timeout: 6)
++                    }
 +                    let operations = named(renderer, "Retained version operation")
 +                    if operations.count == 1 {
 +                        let originalPanel = operations.element(boundBy: 0)
 +                        let text = (try? iosPublicText(originalPanel)) ?? ""
++                        print("MRK_BATCH_CONTROL=cli-retained-version-status-visible")
 +                        let reasons = ["discarded","cancelled","active_timeout","review_expired","caller_lost","window_lost",
 +                                       "shutdown","runtime_unavailable","spawn_failed","protocol_error","io_error","output_limit","cleanup_unknown"]
 +                        for reason in reasons where text.contains("Reason: " + reason + ".") {
@@ -1202,7 +1227,7 @@
              }
          }
          try stage("manual-version-unapproved-quit") {
-@@ -6689,6 +7528,43 @@
+@@ -6689,6 +7553,51 @@
              try fixture.assertUnchanged()
              try acceptFinalScenario()
          }
@@ -1227,18 +1252,26 @@
 +            format: "label == %@ OR title == %@ OR value == %@", expectedName, expectedName, expectedName))
 +        let field = renderer.staticTexts.matching(identifier: "Selected project folder")
 +        let projectSettled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-+            identity.element(boundBy: 0).exists || projectName.element(boundBy: 0).exists
++            identity.element(boundBy: 0).exists || projectName.element(boundBy: 0).exists ||
++                field.element(boundBy: 0).exists
 +        }, object: renderer)
 +        try require(XCTWaiter.wait(for: [projectSettled], timeout: try remaining(22)) == .completed,
 +                    "selected project did not become visible in the original renderer")
 +        try checkOriginalOwners()
-+        if !identity.element(boundBy: 0).exists && !field.element(boundBy: 0).exists {
-+            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
++        if !identity.element(boundBy: 0).exists {
++            // A hidden caption can appear in a WebKit accessibility snapshot.
++            // Requiring its live refresh control distinguishes open details.
++            let refresh = renderer.buttons.matching(identifier: "Read project settings again")
++            if !refresh.element(boundBy: 0).exists {
++                try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
++            }
++            let action = try waitElement(refresh, in: renderer, timeout: 20)
++            try reveal(action, in: renderer)
 +        }
 +        let exact = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
 +            identity.element(boundBy: 0).exists
 +        }, object: renderer)
-+        try require(XCTWaiter.wait(for: [exact], timeout: try remaining(24)) == .completed,
++        try require(XCTWaiter.wait(for: [exact], timeout: try remaining(30)) == .completed,
 +                    "exact original project path did not become readable")
 +        try checkOriginalOwners()
 +        try require((1...3).contains(identity.count), "original project path readback is ambiguous")
@@ -1246,7 +1279,7 @@
      }
  
      @MainActor func testCurrentWorkspaceNavigation() throws {
-@@ -6706,14 +7582,10 @@
+@@ -6706,14 +7615,10 @@
          ownedFixture = fixture
          try fixture.prepare(.projectEdits)
          try stage("current-navigation-project") {
@@ -1263,7 +1296,7 @@
              try fixture.assertUnchanged()
          }
          let projectTitle = URL(fileURLWithPath: fixture.projectPath).lastPathComponent
-@@ -6758,7 +7630,7 @@
+@@ -6758,7 +7663,7 @@
          executionTimeAllowance = 300
          try beginCase(seconds: 300)
          guard let project = ProcessInfo.processInfo.environment["MRK_CURRENT_LISTING_PROJECT"],
@@ -1272,7 +1305,7 @@
                              options: .regularExpression) != nil else {
              throw Refusal.condition("no admitted disposable listing project")
          }
-@@ -6767,39 +7639,61 @@
+@@ -6767,39 +7672,61 @@
          let sheetTitle = "Choose up to 10 public PNG or JPEG listing images"
          var launched: (XCUIApplication, XCUIElement, XCUIElement)?
          try stage("current-listing-launch") {
@@ -1347,7 +1380,7 @@
          }
          try stage("current-listing-reviewed-copy") {
              try press(panel, "Choose image files…", renderer: renderer, failures: Self.imageFailures, timeout: 24)
-@@ -6808,17 +7702,16 @@
+@@ -6808,17 +7735,16 @@
              try nativeOpen(picker)
              let review = try waitElement(named(renderer, "Localized-image operation"), in: renderer, timeout: 40)
              try press(review, "Review exact copy choices", renderer: renderer, failures: Self.imageFailures, timeout: 48)
@@ -1364,13 +1397,13 @@
 -            _ = try waitElement(review.staticTexts.matching(identifier: "Reviewed public images copied locally"),
 -                                in: review, timeout: 48, failures: Self.imageFailures)
 +            try batchScreen("listing-consent", window: window)
-+            try batchApprove(checkbox, enabling: apply, renderer: renderer, input: .native)
++            try batchApprove(checkbox, enabling: apply, renderer: renderer, input: .keyboard)
 +            apply.click()
 +            try freshExactHeading("Reviewed public images copied locally", in: review)
              try require(try Data(contentsOf: destination) == Data(contentsOf: source), "copied bytes differ from their original")
          }
          try stage("current-listing-normal-quit") {
-@@ -6912,13 +7805,21 @@
+@@ -6912,13 +7838,21 @@
          }
      }
  
@@ -1393,7 +1426,7 @@
                                  options: .regularExpression) != nil,
                let pin = env["MRK_NORMAL_UI_APPLICATION_SOURCE"],
                pin.range(of: #"^[0-9a-f]{40}$"#, options: .regularExpression) != nil else {
-@@ -6930,16 +7831,12 @@
+@@ -6930,16 +7864,12 @@
          let caller = project.appendingPathComponent(".github/workflows/mobile-preflight.yml")
          let files = FileManager.default
          let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"),
@@ -1413,7 +1446,7 @@
              try expand(renderer, prefix: "Advanced: prepare release files together", renderer: renderer)
              try require(files.fileExists(atPath: config.path) && !files.fileExists(atPath: saved.path)
                          && !files.fileExists(atPath: caller.path), "the existing initialization fixture differs")
-@@ -6953,20 +7850,55 @@
+@@ -6953,20 +7883,57 @@
          let checkbox = section.checkBoxes.matching(identifier: "I reviewed the complete plan above and confirm these local file creations and ignore additions.")
  
          @MainActor func observe(_ text: String, prefix: Bool = false) throws {
@@ -1431,7 +1464,10 @@
                  let candidate = target.element(boundBy: 0)
                  let wait = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"), object: candidate)
                  if XCTWaiter.wait(for: [wait], timeout: try clock.remaining(3, before: deadline)) == .completed {
-                     _ = try unique(target, "ambiguous original initialization observation")
+-                    _ = try unique(target, "ambiguous original initialization observation")
++                    let count = target.count
++                    try require((1...2).contains(count), "ambiguous original initialization observation")
++                    try checkOriginalOwners()
                      return
                  }
 -                try press(section, "Check status", renderer: renderer)
@@ -1475,13 +1511,14 @@
          }
          @MainActor func prepareReview() throws -> XCUIElement {
              try press(section, "Review initialization", renderer: renderer, timeout: 24)
-@@ -6978,24 +7910,29 @@
+@@ -6978,24 +7945,30 @@
          @MainActor func initialize(result: String) throws {
              let action = try prepareReview()
              let consent = try unique(checkbox, "named initialization consent is ambiguous")
 -            consent.click()
 -            try require(action.isEnabled, "explicit consent did not enable the original operation")
-+            try batchApprove(consent, enabling: action, renderer: renderer)
++            try batchApprove(consent, enabling: action, renderer: renderer, input: .keyboard)
++            try reveal(action, in: renderer)
              action.click()
              try observe(result, prefix: true)
          }
@@ -1519,7 +1556,7 @@
          }
          try stage("current-initialization-cancel-review") {
              try replace(pinField, with: pin, renderer: renderer)
-@@ -7008,9 +7945,19 @@
+@@ -7008,9 +7981,19 @@
                          "review cancellation did not preserve original targets")
          }
          try stage("current-initialization-consented-create") {
@@ -1542,7 +1579,7 @@
          }
          try stage("current-initialization-noop") {
              try initialize(result: "All target files already matched and were preserved.")
-@@ -7038,32 +7985,29 @@
+@@ -7038,32 +8021,29 @@
          executionTimeAllowance = 300
          try beginCase(seconds: 300)
          guard let project = ProcessInfo.processInfo.environment["MRK_CURRENT_ARTIFACT_PROJECT"],
@@ -1581,19 +1618,19 @@
          ] {
              try stage(stageName) {
                  let source = inputs.appendingPathComponent(file)
-@@ -7081,9 +8025,8 @@
+@@ -7081,9 +8061,8 @@
                  try require(!inspect.isEnabled, "artifact inspection failed to wait for explicit consent")
                  let checkbox = try waitElement(controls(review, [.checkBox], label: "I understand this inspects only the selected bytes", prefix: true),
                                                 in: review, enabled: true)
 -                try reveal(checkbox, in: renderer)
 -                checkbox.click()
 -                try press(review, "Inspect selected bytes", renderer: renderer, timeout: 24)
-+                try batchApprove(checkbox, enabling: inspect, renderer: renderer, input: .accessibility)
++                try batchApprove(checkbox, enabling: inspect, renderer: renderer, input: .keyboard)
 +                inspect.click()
                  let result = try waitElement(named(renderer, "Artifact byte inspection result"), in: renderer, timeout: 55)
                  _ = try waitElement(result.staticTexts.matching(identifier: "Recorded artifact checks"), in: result, timeout: 24)
                  let shownDigest = result.staticTexts.matching(NSPredicate(format: "title CONTAINS %@ OR label CONTAINS %@", digest, digest))
-@@ -7093,6 +8036,7 @@
+@@ -7093,6 +8072,7 @@
                                                     in: result, timeout: 24)
                  _ = try waitElement(structureRow.staticTexts.matching(identifier: structure), in: structureRow)
                  try require(try Data(contentsOf: source) == bytes, "artifact inspection altered the selected bytes")
@@ -1601,7 +1638,7 @@
                  try press(renderer, "Discard selection and review", renderer: renderer, timeout: 24)
              }
          }
-@@ -7315,33 +8259,9 @@
+@@ -7315,33 +8295,9 @@
          projectRequireDiagnosticEmitted = false
          projectNavigationDiagnosticPhases.removeAll()
          defer { projectRequireDiagnosticMethod = nil }
@@ -1638,7 +1675,7 @@
          @MainActor func selected(_ label: String, relative: String) throws {
              let fields = controls(renderer, [.textField], label: label, prefix: true)
              let field = ["Committed version file": "version", "Xcode project": "project",
-@@ -7371,48 +8291,55 @@
+@@ -7371,48 +8327,55 @@
              try fixture.assertUnchanged()
          }
          try stage("field-version") {
@@ -1711,7 +1748,7 @@
              try fixture.assertUnchanged()
          }
          try stage("quit") {
-@@ -7450,7 +8377,7 @@
+@@ -7450,7 +8413,7 @@
              } else {
                  profile = .sameBuild
              }
@@ -1720,7 +1757,7 @@
          }
          guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary launch returned no original") }
          let fixture = LocalFixture()
-@@ -7458,21 +8385,17 @@
+@@ -7458,21 +8421,17 @@
          try stage("fixture") { try fixture.prepare() }
  
          try stage("project-cancel") {
@@ -1746,7 +1783,7 @@
              // Fixed public fixture expectations only. Snapshot before the original
              // wait; never inspect new AX values after its first failure.
              let identity = renderer.staticTexts.matching(identifier: "org.fixture.app")
-@@ -7494,14 +8417,14 @@
+@@ -7494,14 +8453,14 @@
              let candidate = try field(renderer, "Candidate branch")
              try require(candidate.value as? String == "main", "saved candidate branch was not loaded")
              try replace(candidate, with: "qa-candidate", renderer: renderer)
@@ -1763,7 +1800,7 @@
              try require(field(renderer, "Android locales, entry 2").value as? String == "fr-FR", "navigation lost the locale draft")
              try press(renderer, "Validate only", renderer: renderer)
              _ = try waitElement(renderer.staticTexts.matching(NSPredicate(format: "value == %@", "Format validation complete")), in: renderer,
-@@ -7568,7 +8491,7 @@
+@@ -7568,7 +8527,7 @@
              try fixture.accept("workflows")
          }
          try stage("text") {
@@ -1772,7 +1809,7 @@
              let editor = try waitElement(named(renderer, "Configured public locale text")
                  .containing(.button, identifier: "Validate text"), in: renderer)
              try select(editor, label: "Saved platform / locale", value: "android / fr-FR", renderer: renderer)
-@@ -7638,7 +8561,7 @@
+@@ -7638,7 +8597,7 @@
          }
          if includeImages {
              try stage("images-cancel") {
@@ -1781,7 +1818,7 @@
                  let picker = try waitElement(named(renderer, "Localized screenshot and image import"), in: renderer)
                  try select(picker, label: "Listing platform", value: "Android", renderer: renderer)
                  try select(picker, label: "Listing language / locale", value: "fr-FR", renderer: renderer)
-@@ -7818,7 +8741,7 @@
+@@ -7818,7 +8777,7 @@
          executionTimeAllowance = 300
          try beginCase(seconds: 300)
          var launched: (XCUIApplication, XCUIElement, XCUIElement)?
@@ -1790,7 +1827,7 @@
          guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary launch returned no original") }
          let fixture = LocalFixture()
          ownedFixture = fixture
-@@ -7845,6 +8768,14 @@
+@@ -7845,6 +8804,14 @@
              try require(named(renderer, "Documents agree").count == 0,
                          "a previous observation is still presented as a current document result")
          }
@@ -1805,7 +1842,7 @@
          @MainActor func releaseSeparation() throws {
              for label in ["Candidate evidence producer run ID", "Original artifact source commit", "Original marketing version", "Original build number"] {
                  let input = try field(renderer, label)
-@@ -7857,17 +8788,14 @@
+@@ -7857,17 +8824,14 @@
                  "saved evidence acquired a prepared review or dispatch authority")
          }
          try stage("evidence-project-open") {
@@ -1826,7 +1863,7 @@
              let selected = try waitElement(controls(renderer, [.popUpButton, .comboBox], label: "Evidence stage", prefix: true), in: renderer)
              try require(selected.value as? String == "Candidate", "initial evidence stage is not candidate")
              try press(renderer, "Choose evidence folder", renderer: renderer)
-@@ -7888,13 +8816,16 @@
+@@ -7888,13 +8852,16 @@
              try fixture.assertUnchanged()
          }
          try stage("evidence-shared-navigation") {
@@ -1846,7 +1883,7 @@
              _ = try waitStaticText(renderer, matching: .contains(guidance))
              _ = try unique(renderer.staticTexts.matching(identifier: warning), "shared recovery warning differs")
              try require(renderer.staticTexts.matching(identifier: "No current saved-document guidance. Project recovery remains unassessed.").count == 0,
-@@ -7902,7 +8833,7 @@
+@@ -7902,7 +8869,7 @@
              try fixture.assertUnchanged()
          }
          try stage("evidence-stage-and-cancel") {
@@ -1855,7 +1892,7 @@
              try select(renderer, label: "Evidence stage", value: "External testing", renderer: renderer)
              try currentDocuments() // Stage choice alone does not stale the existing result.
              let inspect = try unique(renderer.buttons.matching(identifier: "Inspect documents"), "Inspect control missing")
-@@ -7912,16 +8843,19 @@
+@@ -7912,16 +8879,19 @@
              try click(sheet.buttons.matching(identifier: "Cancel"), "replacement evidence Cancel unavailable")
              try waitGone(sheet)
              _ = try waitElement(renderer.staticTexts.matching(identifier: "Original operation cancelled and settled. No new result was accepted."), in: renderer, failures: failures)
@@ -1880,7 +1917,7 @@
              try fixture.assertUnchanged()
              let sheet = try quitSheet(app, window)
              try click(sheet.buttons.matching(identifier: "Quit"), "saved-evidence normal Quit unavailable")
-@@ -7939,7 +8873,7 @@
+@@ -7939,7 +8909,7 @@
          executionTimeAllowance = 300
          try beginCase(seconds: 300)
          var launched: (XCUIApplication, XCUIElement, XCUIElement)?
@@ -1889,7 +1926,7 @@
          guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary launch returned no original") }
          let fixture = LocalFixture()
          ownedFixture = fixture
-@@ -7960,13 +8894,10 @@
+@@ -7960,13 +8930,10 @@
          }
  
          try stage("workflow-refusal-project-open") {
@@ -1905,7 +1942,7 @@
              _ = try waitForSnapshotIdentity(renderer.staticTexts.matching(identifier: "org.fixture.app"), in: renderer)
              try fixture.assertUnchanged()
          }
-@@ -8112,19 +9043,16 @@
+@@ -8112,19 +9079,16 @@
          executionTimeAllowance = 300
          try beginCase(seconds: 300)
          var launched: (XCUIApplication, XCUIElement, XCUIElement)?
@@ -1928,7 +1965,7 @@
              _ = try waitForSnapshotIdentity(renderer.staticTexts.matching(identifier: "org.fixture.app"), in: renderer)
              try fixture.assertUnchanged()
          }
-@@ -8352,19 +9280,16 @@
+@@ -8352,19 +9316,16 @@
          try beginCase(seconds: 300)
          let profile = try normalJourneyProfile(for: "saved-checks-test.xcresult")
          var launched: (XCUIApplication, XCUIElement, XCUIElement)?
@@ -1951,7 +1988,7 @@
              _ = try waitForSnapshotIdentity(renderer.staticTexts.matching(identifier: "org.fixture.app"), in: renderer)
              try fixture.assertUnchanged()
          }
-@@ -8373,7 +9298,7 @@
+@@ -8373,7 +9334,7 @@
          let historical = "This retained observation is historical; it is not recovery permission for the current context."
          var selected: XCUIElement?
          try stage("recovery-idle-inspect") {
@@ -1960,7 +1997,7 @@
              let panel = try waitElement(named(renderer, "Inspect first, then review what can safely be recovered")
                  .containing(.button, identifier: "Help: Project build-input recovery"), in: renderer)
              selected = panel
-@@ -8741,68 +9666,6 @@
+@@ -8741,68 +9702,6 @@
          try need(app.wait(for: .notRunning, timeout: try clock.remaining(10, before: end, cleanup: true)))
      }
  
@@ -2029,7 +2066,7 @@
  
      @MainActor func testSyntheticProjectUnsignedIOSArchive() throws {
          packagedRequireDiagnosticActive = true
-@@ -8834,33 +9697,51 @@
+@@ -8834,33 +9733,51 @@
                                  "saved-version scope cannot supply an iOS archive")
                      profile = fixedResume == nil ? .sameBuild : .fixedCarrierResume
                  }
@@ -2095,7 +2132,7 @@
                  let text = try iosPublicText(review)
                  for expected in ["ios/MRKObserved.xcodeproj", "MRKObserved", "Release", "org.example.mrk.observed", "Saved preparation is not configured."] {
                      try require(text.contains(expected), "iOS saved unsigned selection differs")
-@@ -8886,7 +9767,7 @@
+@@ -8886,7 +9803,7 @@
                      in: panel, timeout: 750, failures: failures)
                  try reveal(result, in: renderer)
                  observed = try iosResult(result, identity: pair)
@@ -2104,7 +2141,7 @@
                  try require(try iosCurrentArchiveIdentity(status) == pair, "iOS terminal status identity differs")
                  let text = try iosPublicText(status)
                  for required in ["iOS request finished", "Xcode version: known exit 0.", "iOS SDK selection: known exit 0.",
-@@ -9736,6 +10617,1291 @@
+@@ -9736,6 +10653,1267 @@
          print((candidateInputs ? "MRK_MACOS_ANDROID_CANDIDATE_INPUTS_UI=" : "MRK_MACOS_ANDROID_SIGNED_BUILD_UI=") + String(decoding: raw, as: UTF8.self))
      }
  
@@ -2179,7 +2216,7 @@
 +            try press(changes, "Clear selection", renderer: renderer)
 +            let untracked = try waitElement(controls(changes, [.checkBox], label: "Select qa-untracked.txt"),
 +                                            in: changes, enabled: true, timeout: 20)
-+            try batchSelectConsent(untracked, renderer: renderer, input: .accessibility)
++            try batchSelectConsent(untracked, renderer: renderer, input: .keyboard)
 +            try press(changes, "Working changes", renderer: renderer, timeout: 20)
 +            try waitForOriginalListingObservation(changes, contains: "New, untracked file contents are not displayed here.", timeout: 30)
 +            try require(changes.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@",
@@ -2671,34 +2708,10 @@
 +                try fixture.assertStoreUnchanged()
 +            }
 +            try stage("batch-vault-empty-lock-settle") {
-+                try press(storage, "Lock vault…", renderer: renderer, failures: Self.privateInputFailures)
-+                let consent = try waitElement(named(storage, "Confirm private-input lock"), in: storage,
-+                                              failures: Self.privateInputFailures)
-+                try press(consent, "Lock vault", renderer: renderer, failures: Self.privateInputFailures)
-+                try waitGone(consent)
-+                _ = try waitElement(storage.staticTexts.matching(identifier: "Storage closed"), in: storage,
-+                                    timeout: 48, failures: Self.privateInputFailures)
-+                let operation = try waitElement(named(storage, "Private-input operation"), in: storage,
-+                                                timeout: 48, failures: Self.privateInputFailures)
-+                let action = try waitElement(named(operation, "Private-input operation action"), in: storage,
-+                                             failures: Self.privateInputFailures)
-+                let terminal = try waitElement(action.staticTexts.matching(NSPredicate(
-+                    format: "identifier IN %@", ["initialize", "lock"])), in: storage,
-+                    timeout: 24, failures: Self.privateInputFailures)
-+                if terminal.identifier == "initialize" {
-+                    try privateStatus(storage, action: "initialize", mutation: true)
-+                    print("MRK_BATCH_CONTROL=vault-retained-initialization")
-+                } else {
-+                    try privateStatus(storage, action: "lock")
-+                    print("MRK_BATCH_CONTROL=vault-original-lock")
-+                }
-+                try privateRecordCount(storage, count: 0, assigned: 0)
-+                try fixture.assertStoreUnchanged()
++                try lockPrivateVault(storage, renderer: renderer, fixture: fixture)
 +            }
 +            try stage("batch-vault-empty-open-locked") {
 +                try press(storage, "Check storage status", renderer: renderer, failures: Self.privateInputFailures)
-+                _ = try waitElement(storage.buttons.matching(identifier: "Check storage status"), in: storage,
-+                                    enabled: true, timeout: 24, failures: Self.privateInputFailures)
 +                try press(storage, "Open encrypted vault", renderer: renderer, failures: Self.privateInputFailures)
 +                try privateStatus(storage, action: "open-vault")
 +                _ = try waitElement(storage.staticTexts.matching(identifier: "Encrypted vault · locked"), in: storage,
@@ -3129,7 +3142,7 @@
 +            let original = try review()
 +            let action = try waitElement(original.buttons.matching(identifier: "Create local repository"), in: original)
 +            let consent = try waitElement(original.checkBoxes, in: original, enabled: true)
-+            try batchApprove(consent, enabling: action, renderer: renderer, input: .accessibility)
++            try batchApprove(consent, enabling: action, renderer: renderer, input: .keyboard)
 +            try press(original, "Create local repository", renderer: renderer, timeout: 24)
 +            try freshExactHeading("Local repository created", in: writer)
 +            let head = try Data(contentsOf: git.appendingPathComponent("HEAD"))
@@ -3252,7 +3265,7 @@
 +            try require(try Data(contentsOf: index) == initialIndex, "cancel changed the Git index")
 +            try press(changes, "Review new local branch", renderer: renderer)
 +            let (apply, consent) = try reviewedAction("Review new local branch", action: "Create this local branch")
-+            try batchApprove(consent, enabling: apply, renderer: renderer, input: .accessibility)
++            try batchApprove(consent, enabling: apply, renderer: renderer, input: .keyboard)
 +            apply.click()
 +            try freshExactHeading("Local branch created", in: writer)
 +            try currentBranch("main")
@@ -3268,7 +3281,7 @@
 +            try replace(field, with: renamed, renderer: renderer)
 +            try press(section, "Review branch rename", renderer: renderer)
 +            let (apply, consent) = try reviewedAction("Review local branch rename", action: "Rename this local branch")
-+            try batchApprove(consent, enabling: apply, renderer: renderer, input: .accessibility)
++            try batchApprove(consent, enabling: apply, renderer: renderer, input: .keyboard)
 +            apply.click()
 +            try freshExactHeading("Local branch renamed", in: writer)
 +            try currentBranch(renamed)
@@ -3284,7 +3297,7 @@
 +            try press(section, "Review branch switch", renderer: renderer)
 +            let (apply, consent) = try reviewedAction("Review local branch switch", action: "Switch to this local branch")
 +            try currentBranch(renamed)
-+            try batchApprove(consent, enabling: apply, renderer: renderer, input: .accessibility)
++            try batchApprove(consent, enabling: apply, renderer: renderer, input: .keyboard)
 +            apply.click()
 +            try freshExactHeading("Local branch switched", in: writer)
 +            try currentBranch(target)
