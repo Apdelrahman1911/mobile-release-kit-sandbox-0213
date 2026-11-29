@@ -1,42 +1,65 @@
 """Exercise the original signed window on a clean console using synthetic inputs."""
 
+import hashlib
 import json
-import os
+import re
+import subprocess
+import time
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "batch"))
 sys.path[:0] = [str(Path.cwd() / "src"), str(Path.cwd() / "desktop/tools")]
 from fixtures import initialization_fixture, listing_fixture, tree_inventory
-from macos_release_ui import UI, need, open_session, until
+from macos_release_ui import APP, UI, need, open_session, until
 
 
 def original_sheet(ui, title):
     return ui.node(title, contains=True)
 
 
+def choose_native_path(ui, title, path):
+    pid = ui.payload_pid()
+    def current_sheet():
+        nodes = ui.command("tree.snapshot", format="full", limit=24)["nodes"]
+        if nodes and nodes[0]["id"] == f"mac:{pid}:0" and nodes[0]["role"] == "sheet":
+            return nodes
+        return []
+    def navigation():
+        rows = current_sheet()
+        controls = [row for row in rows if row["role"] == "textfield" and row["visible"] and row["enabled"]]
+        close = [row for row in rows if row["role"] == "button" and row["name"] == "Close"]
+        return controls[0] if len(controls) == len(close) == 1 else None
+    original_sheet(ui, title)
+    ui.keys("command", "shift", "g")
+    until(navigation, 10, "original-native-navigation")
+    ui.keys("command", "a")
+    ui.command("text.insert", text=str(path))
+    until(lambda: (navigation() or {}).get("text") == str(path), 10, "native-path-readback")
+    ui.keys("return")
+    until(lambda: (current_sheet() or [{}])[0].get("name", "").lower() == title.lower(),
+          12, "original-native-open-panel-did-not-resume")
+    ui.click("Open", category="button")
+
+
+def pick_project(ui, project):
+    if ui.project_name:
+        ui.page("Overview")
+    ui.click("Open another project folder" if ui.project_name else "Choose project folder", category="button")
+    choose_native_path(ui, "Choose a mobile project folder", project)
+    ui.node(project.name, category="heading")
+    ui.project_name = project.name
+
+
 def pick_image(ui, project_file=None):
     ui.click("Choose image files…", category="button")
     title = "Choose up to 10 public PNG or JPEG listing images"
-    original_sheet(ui, title)
-    if project_file is None:
-        ui.click("Cancel", category="button")
-        ui.node("Choose image files…", category="button", enabled=True)
+    if project_file is not None:
+        choose_native_path(ui, title, project_file)
         return
-    ui.keys("command", "shift", "g")
-    def navigation():
-        rows = ui.command("tree.snapshot", format="compact", limit=45)["nodes"]
-        if not rows or rows[0]["id"] != f"mac:{ui.payload_pid()}:0" or rows[0]["role"] != "sheet":
-            return None
-        controls = [row for row in rows if row["role"] == "textfield" and row["visible"] and row["enabled"]]
-        return controls[0] if len(controls) == 1 else None
-    until(navigation, 10, "original-native-navigation")
-    ui.keys("command", "a")
-    ui.command("text.insert", text=str(project_file))
-    until(lambda: (navigation() or {}).get("text") == str(project_file), 10, "native-image-path-readback")
-    ui.keys("return")
     original_sheet(ui, title)
-    ui.click("Open", category="button")
+    ui.click("Cancel", category="button")
+    ui.node("Choose image files…", category="button", enabled=True)
 
 
 def menu(ui, label, choice):
@@ -49,8 +72,7 @@ def menu(ui, label, choice):
             break
     else:
         need(False, "native-listing-menu-" + label)
-    snapshot, target = ui.original_node(label, selection)
-    ui.command("element.click", snapshot_id=snapshot, id=target["id"], settle="fast", return_diff=True)
+    ui.click(label, category=role, contains=True)
     ui.click(choice, category="menuitem")
 
 
@@ -59,7 +81,7 @@ def initialize(ui, work, source, result):
     verify = initialization_fixture(work, settings, result)
     project = Path(settings["TEST_RUNNER_MRK_CURRENT_INITIALIZATION_PROJECT"])
     try:
-        ui.pick(project)
+        pick_project(ui, project)
         ui.click("Advanced: prepare release files together", contains=True)
         config = project / "release/mobile-release.json"
         config.replace(project.parent / "original-initialization-config.json")
@@ -92,9 +114,7 @@ def listing(ui, work, result):
     destination = project / settings["TEST_RUNNER_MRK_CURRENT_LISTING_TARGET"]
     original = project.parent / "listing-source/لقطة.png"
     try:
-        if ui.project_name:
-            ui.page("Overview")
-        ui.pick(project)
+        pick_project(ui, project)
         ui.page("Store listing")
         menu(ui, "Listing platform", "Android / Google Play")
         menu(ui, "Listing language / locale", "fr-FR")
@@ -122,6 +142,96 @@ def listing(ui, work, result):
         ui.image("listing-original-result")
     finally:
         verify()
+
+
+def cli_version(ui, work, result):
+    project = work / "MRK Verification Android"
+    version_path = project / "public/version.properties"
+    original = version_path.read_bytes()
+    pick_project(ui, project)
+    ui.page("Project settings")
+    ui.click("Advanced · CLI / AI access", contains=True)
+    ui.click("Check access", category="button")
+    ui.click("Allow selected project for 1 hour", category="button")
+    ui.node("1 project was allowed at last check", contains=True)
+    ui.page("Overview")
+    ui.click("Edit version & build number", contains=True)
+    ui.click("Check writer availability", category="button")
+    ui.node("Open saved version editor", category="button", enabled=True)
+    ui.click("Advanced: CLI version preparation", contains=True)
+    ui.click("Advanced: allow installed CLI to save this review", contains=True)
+    cli = APP / "Contents/MacOS/mrk"
+
+    def invoke(command, *args):
+        try:
+            process = subprocess.run([str(cli), command, *args, "--json"], capture_output=True, timeout=15)
+        except subprocess.TimeoutExpired:
+            result.setdefault("trace", []).append({"command": command, "timedOut": True})
+            raise AssertionError("installed CLI request timed out") from None
+        need(0 < len(process.stdout) <= 16384, "installed-CLI-output-bound")
+        reply = json.loads(process.stdout)
+        envelope = reply.get("response") or {}
+        data = envelope.get("value")
+        phase = data.get("phase") if isinstance(data, dict) else None
+        error = (reply.get("error") or data) if envelope.get("kind") == "error" else reply.get("error")
+        result.setdefault("trace", []).append({"command": command, "exit": process.returncode,
+                                              "kind": envelope.get("kind"), "phase": phase, "error": error})
+        return process.returncode, reply, data
+
+    code, status, detail = invoke("status")
+    need(code == 0 and detail["readGrantAuthorizesExecution"] is False, "exact-READ-grant")
+    instance = status["serviceInstance"]
+    code, _, projects = invoke("projects")
+    need(code == 0 and len(projects) == 1 and projects[0]["registeredInCurrentHost"], "registered-project-scope")
+    project_id = projects[0]["projectId"]
+    code, _, pending = invoke("version-edit-prepare", project_id, instance, "--manual", "2.3.4", "8")
+    need(code == 0 and pending["phase"] == "queued", "original-version-Prepare-refused")
+    request = pending["origin"]["requestId"]
+    scope = {"projectId": project_id, "serviceInstance": instance, "requestId": request}
+    reviewed = None
+    end = time.monotonic() + 52
+    while time.monotonic() < end:
+        code, _, current = invoke("version-edit-status", project_id, instance, request)
+        need(isinstance(current, dict) and current["origin"] == scope, "original-version-observation-mismatch")
+        phase = current["phase"]
+        if phase == "reviewing" and current.get("review") and code == 0:
+            reviewed = current["review"]
+            break
+        need(phase not in {"unknown", "final", "stopping"}, "version-Prepare-ended-" + phase)
+        time.sleep(0.65)
+    need(reviewed is not None, "version-Prepare-remained-pending")
+    need(reviewed["name"] == "2.3.4" and reviewed["build"] == "8" and
+         reviewed["beforeSha256"] == hashlib.sha256(original).hexdigest() and version_path.read_bytes() == original,
+         "reviewed-version-changed-before-approval")
+    result["reviewBeforeSave"] = True
+    button = "Allow this version Save once"
+    selector = {"label": button, "role": "button"}
+    _, action = ui.original_node(button, ui.command("element.find", selector=selector))
+    need(not action["enabled"], "READ-unexpectedly-allowed-save")
+    ui.click("and allow this one Save", category="checkbox", contains=True)
+    ui.click(button, category="button")
+    command_pattern = re.compile(r"mrk version-edit-submit (?:[a-f0-9]{32} ){5}--reviewed --json")
+    def get_command():
+        rows = ui.command("element.find", selector={"label_contains": "mrk version-edit-submit "})["nodes"]
+        commands = {match.group() for row in rows for field in ("name", "text")
+                    for match in command_pattern.finditer(row.get(field) or "")}
+        return next(iter(commands)) if len(commands) == 1 else None
+    words = until(get_command, 22, "separate-Save-command-not-projected").split()
+    need(words[2:4] == [project_id, instance], "Save-command-detached-from-original")
+    need(words[5:7] == [reviewed["original"]["sessionId"], reviewed["original"]["planToken"]],
+         "Save-command-detached-from-reviewed-plan")
+    need(version_path.read_bytes() == original, "Save-mutated-before-authorized-command")
+    code, _, _ = invoke(words[1], *words[2:-1])
+    need(code == 0, "authorized-Save-command-refused")
+    until(lambda: hashlib.sha256(version_path.read_bytes()).hexdigest() == reviewed["afterSha256"],
+          30, "Save-did-not-persist-exact-reviewed-bytes")
+    result["persistedExactAuthorizedBytes"] = True
+    ui.page("Project settings")
+    ui.click("Turn off access", category="button")
+    ui.node("Off at last check", contains=True)
+    code, _, _ = invoke("status")
+    need(code == 4, "CLI-READ-did-not-revoke")
+    result["passed"] = True
 
 
 def main(work, action):
@@ -160,8 +270,9 @@ def main(work, action):
         ui.local_network_decision(capabilities)
         receipt["originalWindow"] = ui.attach_original_window()
         save()
-        record("listing-copy", lambda result: listing(ui, work, result))
         record("initialization", lambda result: initialize(ui, work, source, result))
+        record("listing-copy", lambda result: listing(ui, work, result))
+        record("cli-version-prepare-save", lambda result: cli_version(ui, work, result))
     except Exception as error:
         receipt["setupFailure"] = f"{type(error).__name__}: {str(error)[:250]}"
     finally:
@@ -171,7 +282,7 @@ def main(work, action):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    return 0 if len(receipt["cases"]) == 2 and all(case["passed"] for case in receipt["cases"].values()) else 1
+    return 0 if len(receipt["cases"]) == 3 and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
 if __name__ == "__main__":
