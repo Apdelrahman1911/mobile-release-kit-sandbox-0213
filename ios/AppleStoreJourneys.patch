@@ -50,7 +50,7 @@
          // XCTest's predicate waiter can report timeout even when the original
          // window has one matching sheet. Observe that sheet directly and
          // check the same deadline again after the original AX calls return.
-@@ -6484,6 +6484,278 @@
+@@ -6484,6 +6484,295 @@
          }
      }
  
@@ -124,13 +124,30 @@
 +                let keep = try waitElement(named(storage, "Explicit private-input review"), in: storage)
 +                try press(keep, "Keep for this session", renderer: renderer)
 +                print("MRK_NORMAL_PROJECT_STAGE=apple-explicit-keep-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
-+                let roster = storage.descendants(matching: .any).matching(NSPredicate(
-+                    format: "label BEGINSWITH %@", "Private input · " + kind + " · item "))
-+                let record = try waitElement(roster.containing(.button, identifier: "Review assignment"), in: storage, timeout: 20)
-+                try press(record, "Review assignment", renderer: renderer)
++                try waitGone(keep.buttons.matching(identifier: "Keep for this session").element(boundBy: 0), timeout: 24)
++                try press(storage, "Check storage status", renderer: renderer, timeout: 20)
++                let displayName = kind + " · item "
++                let kept = storage.staticTexts.matching(NSPredicate(
++                    format: "label BEGINSWITH %@ OR value BEGINSWITH %@ OR title BEGINSWITH %@",
++                    displayName, displayName, displayName))
++                try require(kept.element(boundBy: 0).waitForExistence(timeout: try remaining(24)),
++                            "the kept Apple record never appeared")
++                print("MRK_NORMAL_PROJECT_STAGE=apple-kept-record-observed;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
++                let actions = storage.buttons.matching(identifier: "Review assignment").matching(NSPredicate(format: "enabled == true"))
++                let available = try waitElement(actions, in: storage, enabled: true, timeout: 20)
++                try require(actions.count == 1, "Apple assignment target is ambiguous")
++                try reveal(available, in: renderer)
++                try checkOriginalOwners()
++                available.click()
 +                let assign = try waitElement(named(storage, "Explicit private-input review"), in: storage)
 +                try press(assign, "Assign to this context", renderer: renderer)
-+                _ = try waitElement(record.staticTexts.matching(identifier: "Assigned to current submitted context"), in: record)
++                let expectedAssigned = file.hasSuffix(".p12") ? 1 : 2
++                let assigned = storage.staticTexts.matching(identifier: "Assigned to current submitted context")
++                let count = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
++                    assigned.count == expectedAssigned
++                }, object: storage)
++                try require(XCTWaiter.wait(for: [count], timeout: try remaining(24)) == .completed,
++                            "the intended Apple assignment did not settle")
 +            }
 +        }
 +        try stage("signed-ios-consent-and-build") {
@@ -329,7 +346,7 @@
      @MainActor func testCurrentGuidedWorkspaceAndCli() throws {
          projectRequireDiagnosticMethod = .guidedWorkspace
          defer { projectRequireDiagnosticMethod = nil }
-@@ -8809,7 +9081,7 @@
+@@ -8809,7 +9098,7 @@
          defer { packagedRequireDiagnosticActive = false }
          continueAfterFailure = false
          executionTimeAllowance = 900
