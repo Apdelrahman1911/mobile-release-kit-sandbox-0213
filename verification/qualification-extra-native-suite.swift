@@ -6648,10 +6648,29 @@ final class NormalAppUITests: XCTestCase {
     }
 
     @MainActor private func freshExactHeading(_ title: String, in renderer: XCUIElement) throws {
+        guard let clock = caseClock, let journeyDeadline else { throw Refusal.condition("original heading deadline unavailable") }
+        let end = min(journeyDeadline, try clock.end(within: 22))
         let query = renderer.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@ OR title == %@", title, title, title))
-        let heading = try waitElement(query, in: renderer, timeout: 22, failures: Self.guidedWorkspaceFailures)
-        let value = try staticTextContent(heading)
-        try require(value == title || heading.label == title, "bound page heading differs")
+        while true {
+            try checkOriginalOwners()
+            _ = try clock.remaining(1, before: end)
+            let titles = query.allElementsBoundByIndex
+            try require(titles.count <= 2, "unexpected multiplicity of the exact original heading")
+            if !titles.isEmpty {
+                // WebKit can expose the heading and its text child as two matching
+                // observations. This is read-only; original action controls stay singleton.
+                for item in titles {
+                    try require(item.exists, "original heading changed during the readback")
+                    let value = try staticTextContent(item)
+                    try require(value == title || item.label == title, "mirror of bound page heading differs")
+                }
+                try require(query.count == titles.count, "original heading snapshot changed during readback")
+                try checkOriginalOwners()
+                _ = try clock.remaining(1, before: end)
+                return
+            }
+            try clock.progress(until: end)
+        }
     }
 
     @MainActor private func freshNavigate(_ button: String, heading: String, window: XCUIElement, renderer: XCUIElement) throws {

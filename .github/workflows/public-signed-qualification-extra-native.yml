@@ -1,4 +1,4 @@
-name: Exact signed Desktop native sidebar reveal and exact configuration readback
+name: Exact signed Desktop native original heading mirror readback and configuration Apply
 on:
   push:
     branches: [verify/exact-0213-feature-coverage]
@@ -84,7 +84,7 @@ jobs:
           test -z "${GH_TOKEN:-}"
           file=desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
           overlay=../sandbox/verification/qualification-extra-native-suite.swift
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == 'ae111d44f57b6fdf1fb99570ee2a2d794ee30507d88f2b0d1cb0fb0f1960619f' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '17c1e38c86efa2c7fbec2f15c0244de46887c71a5557962a37872d2f5575c623' ]]
           cp "$overlay" "$file"
           [[ $(git diff --name-only) == "$file" ]]
           git diff --check
