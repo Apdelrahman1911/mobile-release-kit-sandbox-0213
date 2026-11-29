@@ -72,8 +72,8 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
-    "workspace": {"picker", "config-save", "config-rollback", "listing-copy", "initialization"},
-    "local-operations": {"git-writes", "artifact-inspection", "version-recovery"},
+    "workspace": {"metadata-title", "listing-copy", "initialization-pins", "initialization"},
+    "local-operations": {"menus", "guidance", "inventory", "offline"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "vault-discard": {"vault-discard"},
     "isolated-vault": {"vault-records"},
