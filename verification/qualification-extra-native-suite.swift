@@ -6763,6 +6763,74 @@ final class NormalAppUITests: XCTestCase {
         }
     }
 
+    @MainActor func testQualificationOriginalConfigurationRollback() throws {
+        guard let project = ProcessInfo.processInfo.environment["MRK_CONFIG_RECOVERY_PROJECT"],
+              project.range(of: #"^/private/tmp/mrk-normal-project-[A-Za-z0-9_]+/configuration-replacement$"#,
+                            options: .regularExpression) != nil else {
+            throw Refusal.condition("original interrupted configuration project was unavailable")
+        }
+        let (app, window, renderer) = try freshNativeLaunchWithoutGuidedPickQuery()
+        try stage("fresh-config-recovery-original-settings") {
+            let picker = try qualificationProjectPicker(window, renderer: renderer)
+            try goToFolder(picker, path: project)
+            try nativeOpen(picker)
+            try qualificationProjectReadback(project, renderer: renderer)
+            try freshNavigate("Project settings", heading: "Set up your project", window: window, renderer: renderer)
+        }
+        let review = try waitElement(named(renderer, "Review and save project settings"), in: renderer, timeout: 20)
+        let recovery = try waitElement(named(review, "Configuration transaction recovery"), in: review, timeout: 20)
+        let root = URL(fileURLWithPath: project)
+        let journal = root.appendingPathComponent(".mobile-release-init/plan.json")
+        let config = root.appendingPathComponent("release/mobile-release.json")
+        let interrupted = try Data(contentsOf: config)
+        let originalPlan = try Data(contentsOf: journal)
+        try stage("fresh-config-recovery-original-inspect") {
+            try press(recovery, "Inspect configuration recovery", renderer: renderer, timeout: 24)
+            _ = try waitElement(recovery.buttons.matching(identifier: "Review recovery confirmation"),
+                                in: recovery, enabled: true, timeout: 30)
+            try inventory(recovery, caption: "Inspected fixed configuration recovery", paths: ["release/mobile-release.json", ".gitignore"])
+            try require(try Data(contentsOf: config) == interrupted && Data(contentsOf: journal) == originalPlan,
+                        "configuration inspection changed its original journal or interrupted file")
+        }
+        try stage("fresh-config-recovery-explicit-consent") {
+            try press(recovery, "Review recovery confirmation", renderer: renderer, timeout: 20)
+            try confirmedDialog(renderer, title: "Confirm configuration recovery?", action: "Apply inspected recovery once",
+                                checkbox: "I reviewed these exact restore/remove/preserve effects and private cleanup. This does not save my draft.")
+        }
+        try stage("fresh-config-recovery-settled") {
+            try freshExactHeading("Configuration recovery completed; draft not saved", in: review)
+            try require(!FileManager.default.fileExists(atPath: journal.path) && (try Data(contentsOf: config)) != interrupted,
+                        "signed recovery did not restore the original file and retire its private journal")
+        }
+        try qualificationShellQuit(app, window)
+    }
+
+    @MainActor func testQualificationOriginalConfigurationIgnoreConflict() throws {
+        guard let project = ProcessInfo.processInfo.environment["MRK_CONFIG_IGNORE_PROJECT"],
+              project.range(of: #"^/private/tmp/mrk-normal-project-[A-Za-z0-9_]+/project$"#,
+                            options: .regularExpression) != nil else {
+            throw Refusal.condition("original configuration conflict fixture was unavailable")
+        }
+        let (app, window, renderer) = try freshNativeLaunchWithoutGuidedPickQuery()
+        try stage("fresh-config-ignore-original-settings") {
+            let picker = try qualificationProjectPicker(window, renderer: renderer)
+            try goToFolder(picker, path: project)
+            try nativeOpen(picker)
+            try qualificationProjectReadback(project, renderer: renderer)
+            try freshNavigate("Project settings", heading: "Set up your project", window: window, renderer: renderer)
+        }
+        try stage("fresh-config-ignore-terminal-refusal") {
+            let review = try waitElement(named(renderer, "Review and save project settings"), in: renderer, timeout: 20)
+            try press(renderer, "Review & save…", renderer: renderer, timeout: 24)
+            try freshExactHeading("Save session ended; draft retained", in: review)
+            try freshExactHeading("ignore_conflict", in: review)
+            try require(review.buttons.matching(identifier: "Apply reviewed save").count == 0 &&
+                        review.buttons.matching(identifier: "Review no-op confirmation").count == 0,
+                        "the original ignored-rule conflict exposed a native Apply")
+        }
+        try qualificationShellQuit(app, window)
+    }
+
     @MainActor func testQualificationFreshReviewedConfigurationApply() throws {
         projectRequireDiagnosticMethod = .guidedWorkspace
         projectRequireDiagnosticEmitted = false
