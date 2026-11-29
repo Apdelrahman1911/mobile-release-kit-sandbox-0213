@@ -183,3 +183,152 @@ def workspace_fixture(work, env, result, *, blank):
         owned_fixture.cleanup()
 
     return verify
+
+
+def normalized_project(work):
+    owned_fixture = tempfile.TemporaryDirectory(prefix="mrk-normal-project-", dir="/private/tmp", delete=False)
+    path = Path(owned_fixture.name)
+    assert path.parent == Path("/private/tmp") and path.resolve(strict=True) == path
+    os.chown(path, -1, os.getgid())
+    project = path / "project"
+    shutil.copytree(work / "MRK Verification Android", project)
+    return owned_fixture, project
+
+
+def tree_inventory(project):
+    return {entry.relative_to(project).as_posix(): (entry.stat().st_ino, entry.stat().st_mode,
+            hashlib.sha256(entry.read_bytes()).hexdigest())
+            for entry in project.rglob("*") if entry.is_file()}
+
+
+def artifact_fixture(work, env, result):
+    owned, project = normalized_project(work)
+    source = Path("../sandbox/verification/signed-byte-inspection.aab").read_bytes()
+    digest = hashlib.sha256(source).hexdigest()
+    assert 0 < len(source) < 128 * 1024 - 32
+    assert digest == "8fbfde1d12213a8e92e4d014204bc46724c3978ff2c0029886ec411d14e070ac"
+    inputs = project.parent / "artifact-sources"
+    inputs.mkdir(mode=0o700)
+    for name, value in (("signed", source), ("truncated", source[:128]), ("trailing", source + b"not an AAB entry")):
+        (inputs / f"fixture-{name}.aab").write_bytes(value)
+    before = tree_inventory(project), tree_inventory(inputs)
+    result["genuineArtifactSha256"] = digest
+    env["TEST_RUNNER_MRK_CURRENT_ARTIFACT_PROJECT"] = str(project)
+
+    def verify():
+        result["originalInputsAndProjectPreserved"] = (tree_inventory(project), tree_inventory(inputs)) == before
+        result["passed"] = result["passed"] and result["originalInputsAndProjectPreserved"]
+        owned.cleanup()
+    return verify
+
+
+def initialization_fixture(work, env, result):
+    import json
+    from mobile_release.config_payloads import prepare_edit_ignore
+    from mobile_release.initialization_targets import prepare_input
+
+    owned, project = normalized_project(work)
+    pin = env["TEST_RUNNER_MRK_NORMAL_UI_APPLICATION_SOURCE"]
+    draft = json.loads((project / "release/mobile-release.json").read_bytes())
+    plan = prepare_input(draft, "Apdelrahman1911/mobile-release-kit", pin)
+    expected = {path: (prepare_edit_ignore((project / ".gitignore").read_bytes())[0]
+                       if index == 1 else plan.desired(index))
+                for index, path in enumerate(plan.paths)}
+    unchanged = {key: value for key, value in tree_inventory(project).items() if key not in expected}
+    env["TEST_RUNNER_MRK_CURRENT_INITIALIZATION_PROJECT"] = str(project)
+
+    def verify():
+        def bytes_at(relative):
+            path = project / relative
+            if path.is_symlink() or not path.is_file():
+                return None
+            data = path.read_bytes()
+            if relative == ".github/workflows/mobile-preflight.yml":
+                return data.removesuffix(b"\n# Preserved disposable customization.\n")
+            return data
+        after = tree_inventory(project)
+        result["exactPinnedConfigCallersMetadataAndIgnore"] = all(bytes_at(path) == value
+                                                               for path, value in expected.items())
+        result["onlyReviewedTargetsChanged"] = {key: value for key, value in after.items()
+                                                if key not in expected} == unchanged
+        result["passed"] = result["passed"] and result["exactPinnedConfigCallersMetadataAndIgnore"] \
+            and result["onlyReviewedTargetsChanged"]
+        owned.cleanup()
+    return verify
+
+
+def interrupted_version_fixture(work, env, result):
+    import json
+    from tests.desktop import test_saved_text_recovery as saved_text
+
+    owned = tempfile.TemporaryDirectory(prefix="mrk-normal-project-", dir="/private/tmp", delete=False)
+    parent = Path(owned.name)
+    assert parent.parent == Path("/private/tmp") and parent.resolve(strict=True) == parent
+    os.chown(parent, -1, os.getgid())
+    project = saved_text._init_project(parent / "project", "version")
+    before = tree_inventory(project)
+    version_file = "public/version.properties"
+    worker = Path(saved_text.__file__).resolve(strict=True)
+    child = subprocess.run([sys.executable, "-I", "-S", "-B", str(worker), "--restart-child", str(project),
+                            "release_version", "crash-replacement"], env=env, timeout=35, capture_output=True)
+    assert child.returncode == -signal.SIGKILL and not child.stderr
+    assert len(child.stdout) <= 65536
+    assert [json.loads(line)["kind"] for line in child.stdout.splitlines()] == ["opened", "prepared"]
+    journal = project / ".mobile-release-version"
+    original = journal / "old-0"
+    assert original.stat().st_ino == before[version_file][0]
+    assert hashlib.sha256(original.read_bytes()).hexdigest() == before[version_file][2]
+    assert hashlib.sha256((project / version_file).read_bytes()).hexdigest() != before[version_file][2]
+    result["realWriterInterruptedAfterPublicReplacement"] = True
+    env["TEST_RUNNER_MRK_RELEASE_RECOVERY_PROJECT"] = str(project)
+
+    def verify():
+        result["originalFileBytesModesAndIdentitiesRestored"] = tree_inventory(project) == before
+        result["privateVersionJournalRetired"] = not any(project.glob(".mobile-release-version*"))
+        result["passed"] = result["passed"] and result["originalFileBytesModesAndIdentitiesRestored"] \
+            and result["privateVersionJournalRetired"]
+        owned.cleanup()
+    return verify
+
+
+def git_write_fixture(work, env, result):
+    owned, project = normalized_project(work)
+    git = ["/usr/bin/git", "--no-optional-locks", "-C", str(project)]
+
+    def read(*args):
+        return subprocess.check_output([*git, *args], env=env, timeout=20)
+
+    for args in (("config", "--local", "user.name", "Release Fixture"),
+                 ("config", "--local", "user.email", "fixture@example.invalid"),
+                 ("switch", "-c", "mrk-switch-fixture")):
+        read(*args)
+    version = "public/version.properties"
+    expected_new = b"VERSION_NAME=1.0.2\nBUILD_NUMBER=2\n"
+    (project / version).write_bytes(expected_new)
+    read("add", "--", version)
+    read("commit", "-m", "Disposable target version")
+    expected_tip = read("rev-parse", "HEAD").strip()
+    read("switch", "main")
+    initial_tip = read("rev-parse", "HEAD").strip()
+    assert read("status", "--porcelain=v1") == b"" and expected_tip != initial_tip
+    tracked = read("ls-files", "-z").decode().rstrip("\x00").split("\x00")
+    initial_files = {name: (project / name).read_bytes() for name in tracked}
+    expected_files = {**initial_files, version: expected_new}
+    env["TEST_RUNNER_MRK_BATCH_GIT_WRITE_PROJECT"] = str(project)
+
+    def verify():
+        observed_refs = dict(row.split(maxsplit=1) for row in read("for-each-ref",
+                             "--format=%(refname) %(objectname)", "refs/heads").splitlines())
+        result["exactCurrentAndBranchReferences"] = (
+            read("symbolic-ref", "HEAD") == b"refs/heads/mrk-switch-fixture\n"
+            and observed_refs == {b"refs/heads/mrk-switch-fixture": expected_tip,
+                                  b"refs/heads/mrk-created-fixture": initial_tip,
+                                  b"refs/heads/mrk-renamed-fixture": initial_tip})
+        result["exactTrackedBytesAndCleanIndex"] = (
+            read("status", "--porcelain=v1") == b"" and read("diff", "--cached", "HEAD") == b""
+            and tracked == read("ls-files", "-z").decode().rstrip("\x00").split("\x00")
+            and {name: (project / name).read_bytes() for name in tracked} == expected_files)
+        result["passed"] = (result["passed"] and result["exactCurrentAndBranchReferences"]
+                            and result["exactTrackedBytesAndCleanIndex"])
+        owned.cleanup()
+    return verify

@@ -289,21 +289,12 @@ class UI:
 
     def click(self, name, *, category=None, contains=False, region=None):
         for attempt in range(2):
-            _, target = self.reveal(name, category=category, contains=contains, enabled=True,
-                                    actionable=True, region=region)
-            selector = self.selector(name, category=category, contains=contains, enabled=True)
-            compact = self.command("tree.snapshot", format="compact", scope_selector={**selector, "id": target["id"]},
-                                   visible_only=True, limit=1200, ref_all=True, force_refresh=True)
-            need(compact.get("scope_matched") is True, f"missing-compact-scope-{name}")
-            matches = []
-            for row in compact["nodes"]:
-                label = row.get("label", "")
-                matched = name in label if contains else name == label
-                if row["id"] == target["id"] and row.get("pinned_ref") and matched:
-                    matches.append(row)
-            _, node = self.original_node(name, {**compact, "nodes": matches})
+            snapshot, target = self.reveal(name, category=category, contains=contains, enabled=True,
+                                           actionable=True, region=region)
+            # The driver revalidates this unique, owner-checked target against the
+            # live tree. Compact rendering may fold or change a control's label.
             try:
-                self.command("element.click", ref=node["pinned_ref"], settle="fast",
+                self.command("element.click", snapshot_id=snapshot, id=target["id"], settle="fast",
                              settle_timeout_ms=2000, return_diff=True)
                 return
             except Exception as error:
@@ -312,6 +303,7 @@ class UI:
                 if attempt:
                     raise
                 if status == (422, "element_not_actionable") and details and details.get("reason") == "offscreen":
+                    selector = self.selector(name, category=category, contains=contains, enabled=True, region=region)
                     self.command("element.scroll_into_view", selector={**selector, "id": target["id"]}, max_scrolls=12)
                 elif status != (409, "stale_snapshot"):
                     raise

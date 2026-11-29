@@ -5,5 +5,6 @@
   "carrierRun": "46172133517",
   "carrierAttempt": "1",
   "nativeHarnessBase": "c1c5af9ace667778812136dd8f2fe0bb3324469f",
-  "nativeOverlaySha256": "ee115a8c7a34bbad7c8031bdada823d86e20abfad297ea6dd30216f88e92c551"
+  "nativeOverlaySha256": "87f9660ae9b4d406608570f7b291db4f3bffe4efa71b90881450f5daeecf3c9b",
+  "batchScope": "extension"
 }

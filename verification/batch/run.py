@@ -11,7 +11,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from fixtures import git_fixture, ignored_rule_fixture, listing_fixture, rollback_fixture, workspace_fixture
+from fixtures import (artifact_fixture, git_fixture, git_write_fixture, ignored_rule_fixture, initialization_fixture,
+                      interrupted_version_fixture, listing_fixture, rollback_fixture, workspace_fixture)
 
 GROUPS = {
     "workspace": [
@@ -23,17 +24,24 @@ GROUPS = {
         ("switch-drafts", "testQualifiedWorkspaceDrafts", ["W07", "W08"]),
         ("new-draft", "testQualifiedWorkspaceStartDraft", ["W09"]),
         ("listing-copy", "testCurrentListingImageCopy", ["M04"]),
+        ("initialization", "testCurrentReleaseInitialization", ["W10"]),
     ],
     "local-operations": [
         ("menus", "testQualifiedShellMenus", ["W04"]),
         ("guidance", "testQualifiedCurrentGuidance", ["W03", "W17"]),
         ("inventory", "testQualificationInstallationInventory", ["I16"]),
-        ("tools", "testQualificationXcodeDiagnostics", ["T01", "T04"]),
         ("offline", "testQualificationSavedOfflineOriginal", ["T05"]),
         ("cli-grant", "testCurrentGuidedWorkspaceAndCli", ["C02", "C03", "C04"]),
         ("cli-prepare", "testCurrentManualVersionPrepare", ["C14"]),
         ("local-git", "testQualificationOriginalLocalGitRead", ["G01", "G05"]),
+        ("git-writes", "testBatchedLocalGitWrites", ["G06"]),
         ("workflow-refusal", "testSyntheticProjectManagedWorkflowRefusal", ["G13", "G14"]),
+        ("artifact-inspection", "testCurrentArtifactByteInspection", ["T14"]),
+        ("version-recovery", "testBatchedSavedVersionRecovery", ["R01"]),
+    ],
+    "ios-tools": [
+        ("tools", "testQualificationXcodeDiagnostics", ["T01", "T04"]),
+        ("ios-archive", "testSyntheticProjectUnsignedIOSArchive", ["T09"]),
     ],
     "isolated-vault": [
         ("idle-recovery", "testQualificationIdleRecoveryOriginal", ["R02", "R05"]),
@@ -46,6 +54,28 @@ FIXTURES = {
     "config-rollback": rollback_fixture,
     "listing-copy": listing_fixture,
     "local-git": git_fixture,
+    "git-writes": git_write_fixture,
+    "initialization": initialization_fixture,
+    "artifact-inspection": artifact_fixture,
+    "version-recovery": interrupted_version_fixture,
+}
+
+EXTENSION_CASES = {
+    "workspace": {"picker", "config-save", "config-rollback", "listing-copy", "initialization"},
+    "local-operations": {"git-writes", "artifact-inspection", "version-recovery"},
+    "ios-tools": {"tools", "ios-archive"},
+    "isolated-vault": {"idle-recovery", "vault-records"},
+}
+
+SYNC_FAILURES = {
+    "heading-absent": "XCTest could not read the expected native heading",
+    "heading-multiple": "XCTest native heading multiplicity is unexpected",
+    "heading-description": "XCTest could not read the expected heading description",
+    "original-owner-changed": "original native heading changed before bound readback",
+    "original-sidebar-not-hittable": "original sidebar item did not become hit-testable",
+    "original-project-readback": "selected project did not become visible in the original renderer",
+    "consent-not-observed": "original checkbox selection did not settle",
+    "consent-action-not-enabled": "original action did not settle after verified consent",
 }
 
 XCODE = "/usr/bin/xcodebuild"
@@ -75,14 +105,46 @@ def bounded_trace(content, method, returncode):
     passed = bool(re.search(r"(?m)^Test Case .*" + re.escape(method) + r"\]' passed ", content))
     return {
         "xctestReturn": returncode,
+        "boundedFailureReasons": [code for code, text in SYNC_FAILURES.items() if text in content],
         "explicitTestCasePassed": passed,
         "observedStages": STAGES.findall(content)[:160],
         "controlObservations": CONTROL_STAGES.findall(content)[:64],
         "nativeWaits": CHECKS.findall(content)[:40],
         "launchStages": re.findall(r"(?m)^MRK_NORMAL_PROJECT_LAUNCH_STAGE=([a-z-]{1,24})$", content)[:32],
+        "cliVersion": re.findall(
+            r"(?m)^MRK_NORMAL_CLI_VERSION=cut=(status|projects|version-edit-prepare|version-edit-status);exit=(\d{1,3});kind=([a-z-]{1,32});phase=([a-z-]{1,12});error=([a-z_]{1,24})$",
+            content,
+        )[:24],
+        "prepareTerminal": re.findall(
+            r"(?m)^MRK_QUALIFIED_VERSION_TERMINAL=effect=([a-z-]{1,12});journal=([a-z-]{1,20});original=(true|false);checkout=(true|false);proposal=(true|false);cancelled=(true|false);submitted=(true|false);unchanged=true$",
+            content,
+        )[:8],
         "failureSourceLines": sorted(set(map(int, re.findall(
             r"NormalAppUITests\.swift:(\d{1,5}):\s+(?:error|failed)", content))))[:15],
     }
+
+
+VISUALS = {"initialization": "MRK-BATCH-initialization",
+           "artifact-inspection": "MRK-BATCH-artifact-structure"}
+
+
+def export_visual(case, album, work, result_dir, env):
+    label = VISUALS[case]
+    stage = work / f"{case}-attachments"
+    stage.mkdir(mode=0o700)
+    output = run(["/usr/bin/xcrun", "xcresulttool", "export", "attachments", "--path", str(album),
+                  "--output-path", str(stage), "--filter", label + "*"], env=env, timeout=25)
+    if output.returncode != 0:
+        return {"state": "export-failed", "returnCode": output.returncode}
+    usable = [p for p in stage.glob("*.png") if p.is_file() and not p.is_symlink()]
+    if len(usable) != 1 or usable[0].stat().st_size > 8 * 1024 * 1024:
+        return {"state": "missing-or-ambiguous"}
+    raw = usable[0].read_bytes()
+    if not raw.startswith(bytes.fromhex("89504e470d0a1a0a")):
+        return {"state": "invalid-image"}
+    file = result_dir / (case + ".png")
+    file.write_bytes(raw)
+    return {"state": "present", "file": file.name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
 
 
 def execute_case(case, env, xctestrun, work, result_dir, identity):
@@ -97,19 +159,26 @@ def execute_case(case, env, xctestrun, work, result_dir, identity):
         elif ident in ("switch-drafts", "new-draft"):
             verify = workspace_fixture(work, env, result, blank=ident == "new-draft")
         album = work / f"{ident}.xcresult"
+        limit = 300
+        if ident == "ios-archive":
+            env.pop("TEST_RUNNER_MRK_NORMAL_UI_CURRENT_ORDINARY")
+            env["TEST_RUNNER_MRK_NORMAL_UI_CURRENT_IOS_TOOLS"] = "current-candidate-ios-tools-only-v1"
+            limit = 900
         test = run([XCODE, "test-without-building", "-xctestrun", str(xctestrun), "-destination",
                     "platform=macOS,arch=arm64", "-destination-timeout", "15", "-resultBundlePath", str(album),
                     "-only-testing:" + TEST_PREFIX + method, "-parallel-testing-enabled", "NO",
-                    "-test-timeouts-enabled", "YES", "-default-test-execution-time-allowance", "300",
-                    "-maximum-test-execution-time-allowance", "300"], env=env, timeout=480)
+                    "-test-timeouts-enabled", "YES", "-default-test-execution-time-allowance", str(limit),
+                    "-maximum-test-execution-time-allowance", str(limit)], env=env, timeout=limit + 180)
         result.update(bounded_trace(test.stdout + "\n" + test.stderr, method, test.returncode))
         result["passed"] = test.returncode == 0 and result["explicitTestCasePassed"]
+        if ident in VISUALS and album.is_dir():
+            result["visualEvidence"] = export_visual(ident, album, work, result_dir, env)
         result["originalApplicationClosed"] = closed_application(env)
         if not result["originalApplicationClosed"]:
             result["passed"] = False
         elif verify is not None:
             verify()
-    except (OSError, ValueError, AssertionError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError, AssertionError, ImportError, subprocess.TimeoutExpired) as error:
         result["errorClass"] = type(error).__name__
         result["passed"] = False
     finally:
@@ -132,6 +201,11 @@ def main():
     temp = work / "xctest-tmp"
     temp.mkdir(mode=0o700)
     binding = json.loads(opts.binding.read_bytes())
+    cases = GROUPS[opts.group]
+    if binding["batchScope"] == "extension":
+        cases = [case for case in cases if case[0] in EXTENSION_CASES[opts.group]]
+    check(bool(cases), "test-group-empty")
+
     manifest_bytes = (opts.media / "RELEASE-MANIFEST.json").read_bytes()
     manifest = json.loads(manifest_bytes)
     check(all(manifest.get(key) == binding[key] for key in
@@ -150,6 +224,8 @@ def main():
            "TEST_RUNNER_MRK_NORMAL_UI_APPLICATION_SOURCE": binding["sourceCommit"],
            "TEST_RUNNER_MRK_NORMAL_UI_HARNESS_SOURCE": identity["harnessCommit"],
            "TEST_RUNNER_MRK_NORMAL_UI_CURRENT_ORDINARY": "current-candidate-ordinary-only-v1"}
+    product = Path.cwd().resolve(strict=True)
+    sys.path[:0] = [str(product / "src"), str(product)]
     try:
         check(closed_application(env), "occupied-app-before-install")
         summary["installInvocations"] += 1
@@ -173,14 +249,14 @@ def main():
         check(build.returncode == 0, "native-test-build-required")
         xctestrun, = (derived / "Build/Products").glob("MRKNormalAppUI_*.xctestrun")
         check(xctestrun.is_file() and not xctestrun.is_symlink(), "native-test-build-custody")
-        for case in GROUPS[opts.group]:
+        for case in cases:
             check(closed_application(env), "retained-application-prevents-next-case")
             result = execute_case(case, env, xctestrun, work, result_dir, identity)
             summary["outcomes"][case[0]] = result["passed"]
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         summary["batchError"] = str(error) if type(error) is ValueError else type(error).__name__
     finally:
-        summary["pending"] = [name for name, _, _ in GROUPS[opts.group] if name not in summary["outcomes"]]
+        summary["pending"] = [name for name, _, _ in cases if name not in summary["outcomes"]]
         (result_dir / "BATCH.json").write_text(json.dumps(summary, sort_keys=True, indent=2) + "\n")
         print(json.dumps(summary, sort_keys=True), flush=True)
     return int(bool(summary["pending"]) or not all(summary["outcomes"].values()))
