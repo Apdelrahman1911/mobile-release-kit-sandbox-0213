@@ -1272,9 +1272,46 @@ def observe(work, action, media, suite):
         status = call(str(CLI), "status", "--json", check=False)
         need(status.returncode in {3, 4}, "unsubmitted-document-still-held-cli-authority")
         ui.attach_original_window()
-        ui.keys("command", "q")
+        native_close = work / "request-original-close.swift"
+        native_close.write_text("""
+import AppKit
+import ApplicationServices
+import Foundation
+
+guard CommandLine.arguments.count == 2,
+      let pid = Int32(CommandLine.arguments[1]), pid > 1,
+      AXIsProcessTrusted(),
+      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+else { exit(2) }
+let app = AXUIElementCreateApplication(pid)
+var value: AnyObject?
+guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success,
+      let value, CFGetTypeID(value) == AXUIElementGetTypeID()
+else { exit(3) }
+let window = unsafeBitCast(value, to: AXUIElement.self)
+var title: AnyObject?
+var button: AnyObject?
+guard AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title) == .success,
+      title as? String == "Mobile Release Kit",
+      AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button) == .success,
+      let button, CFGetTypeID(button) == AXUIElementGetTypeID(),
+      AXUIElementPerformAction(unsafeBitCast(button, to: AXUIElement.self), kAXPressAction as CFString) == .success
+else { exit(4) }
+print("native-original-close-requested")
+""")
+        ui.qualification_step = "webcontent-original-native-close-request"
+        close = call("/usr/bin/xcrun", "swift", str(native_close), str(pid), timeout=45, check=False)
+        results["postCrashNativeCloseExit"] = close.returncode
+        need(close.returncode == 0 and close.stdout == b"native-original-close-requested\n",
+             "cannot-bind-and-press-original-appkit-close")
+        ui.qualification_step = "webcontent-original-native-quit-confirmation"
+        read_original_label("Quit and discard unsaved drafts?")
+        results["postCrashNativeQuitConfirmationSeen"] = True
+        click_ready("Quit")
         until(lambda: call("/bin/ps", "-p", str(pid), "-o", "pid=", check=False).returncode == 1,
-              14, "original-app-did-not-quit-after-owned-webcontent-loss")
+              27, "original-app-did-not-quit-after-native-confirmation")
+        results["postCrashNativeQuitCompleted"] = True
+        ui.qualification_step = "webcontent-ordinary-relaunch-after-native-quit"
         call("/usr/bin/open", "-a", str(APP))
         ui.reopened_payload_pid(pid)
         ui.attach_original_window()
