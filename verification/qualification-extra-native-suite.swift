@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CryptoKit
 import CoreFoundation
 import Darwin
@@ -230,6 +231,14 @@ final class NormalAppUITests: XCTestCase {
         init(clock: CaseClock, profile: LaunchProfile = .ordinary) {
             self.clock = clock
             self.profile = profile
+        }
+
+        func verifiedReadbackPid() throws -> pid_t {
+            try healthy()
+            guard let original, original.processIdentifier > 1 else {
+                throw Refusal.condition("original Accessibility process ID unavailable")
+            }
+            return original.processIdentifier
         }
 
         private func handoff() {
@@ -6648,29 +6657,68 @@ final class NormalAppUITests: XCTestCase {
     }
 
     @MainActor private func freshExactHeading(_ title: String, in renderer: XCUIElement) throws {
-        guard let clock = caseClock, let journeyDeadline else { throw Refusal.condition("original heading deadline unavailable") }
+        guard let clock = caseClock, let journeyDeadline, let owner = originalLaunch else {
+            throw Refusal.condition("original AX heading context unavailable")
+        }
+        try require(AXIsProcessTrusted(), "original AX heading readback lacks native entitlement")
+        let pid = try owner.verifiedReadbackPid()
+        let nativeApp = AXUIElementCreateApplication(pid)
+        try require(AXUIElementSetMessagingTimeout(nativeApp, 1) == .success, "original AX query timeout could not be set")
         let end = min(journeyDeadline, try clock.end(within: 22))
-        let query = renderer.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@ OR title == %@", title, title, title))
+        func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            var result: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success else { return nil }
+            return result
+        }
+        func words(_ element: AXUIElement) -> Set<String> {
+            Set(["AXTitle", "AXValue", "AXDescription"].compactMap { attribute(element, $0) as? String })
+        }
         while true {
             try checkOriginalOwners()
+            try require(try owner.verifiedReadbackPid() == pid && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                        "original AX readback lost its foreground process")
             _ = try clock.remaining(1, before: end)
-            let titles = query.allElementsBoundByIndex
-            try require(titles.count <= 2, "unexpected multiplicity of the exact original heading")
-            if !titles.isEmpty {
-                // WebKit can expose the heading and its text child as two matching
-                // observations. This is read-only; original action controls stay singleton.
-                for item in titles {
-                    try require(item.exists, "original heading changed during the readback")
-                    let value = try staticTextContent(item)
-                    try require(value == title || item.label == title, "mirror of bound page heading differs")
-                }
-                try require(query.count == titles.count, "original heading snapshot changed during readback")
-                try checkOriginalOwners()
+            guard let observed = attribute(nativeApp, "AXFocusedWindow"), CFGetTypeID(observed) == AXUIElementGetTypeID() else {
+                throw Refusal.condition("original AX focused window unavailable")
+            }
+            let window = unsafeBitCast(observed, to: AXUIElement.self)
+            try require(attribute(window, "AXTitle") as? String == "Mobile Release Kit", "original AX window title differed")
+            var queue = [(window, 0)], cursor = 0, matches = 0
+            while cursor < queue.count {
                 _ = try clock.remaining(1, before: end)
+                let (element, depth) = queue[cursor]
+                cursor += 1
+                let children = attribute(element, "AXChildren") as? [AXUIElement] ?? []
+                if attribute(element, "AXRole") as? String == "AXHeading" {
+                    try require(children.count <= 8, "original AX heading children exceed bound")
+                    if words(element).contains(title) || children.contains(where: { words($0).contains(title) }) { matches += 1 }
+                }
+                if depth < 16 {
+                    try require(children.count + queue.count <= 1600, "original AX window scan exceeds bound")
+                    queue += children.map { ($0, depth + 1) }
+                }
+            }
+            try checkOriginalOwners()
+            try require(matches <= 1, "original AX heading identity is ambiguous")
+            if matches == 1 {
+                _ = try clock.remaining(1, before: end)
+                print("MRK_QUALIFICATION_AX_HEADING=unique")
                 return
             }
             try clock.progress(until: end)
         }
+    }
+
+    @MainActor private func freshNativeLaunchWithoutGuidedPickQuery() throws -> (XCUIApplication, XCUIElement, XCUIElement) {
+        continueAfterFailure = false
+        executionTimeAllowance = 300
+        try beginCase(seconds: 300)
+        var launched: (XCUIApplication, XCUIElement, XCUIElement)?
+        try stage("shell-cold-launch") {
+            launched = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"))
+        }
+        guard let launched else { throw Refusal.condition("original native launch was not observed") }
+        return launched
     }
 
     @MainActor private func freshNavigate(_ button: String, heading: String, window: XCUIElement, renderer: XCUIElement) throws {
@@ -6693,7 +6741,7 @@ final class NormalAppUITests: XCTestCase {
     }
 
     @MainActor func testQualificationFreshTenRouteReadback() throws {
-        let (app, window, renderer) = try qualificationShellLaunch()
+        let (app, window, renderer) = try freshNativeLaunchWithoutGuidedPickQuery()
         let fixture = try qualificationOpenFixture(window, renderer)
         let originalName = URL(fileURLWithPath: fixture.projectPath).lastPathComponent
         let routes = [
@@ -6727,7 +6775,7 @@ final class NormalAppUITests: XCTestCase {
         projectRequireDiagnosticEmitted = false
         projectNavigationDiagnosticPhases.removeAll()
         defer { projectRequireDiagnosticMethod = nil }
-        let (app, window, renderer) = try qualificationShellLaunch()
+        let (app, window, renderer) = try freshNativeLaunchWithoutGuidedPickQuery()
         let fixture = try qualificationOpenFixture(window, renderer)
         @MainActor func defaults() throws {
             let navigation = try waitElement(named(renderer, "Configuration groups"), in: renderer, timeout: 15)

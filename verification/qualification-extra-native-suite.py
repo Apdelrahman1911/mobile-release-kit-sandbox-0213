@@ -80,6 +80,10 @@ def exercise():
                       "unavailable main window": "original-window", "original case or stage deadline": "bound-deadline",
                       "window is not usable": "window-not-usable", "original sidebar item did not become": "sidebar-out-of-view",
                       "native service is unavailable": "native-service-unavailable", "app did not enter the foreground": "foreground-admission"}
+    known_refusals.update({"lacks native entitlement": "ax-trust-missing", "lost its foreground process": "ax-owner-lost",
+                           "original ax focused window unavailable": "ax-window-missing", "window title differed": "ax-window-title",
+                           "heading identity is ambiguous": "ax-heading-ambiguous", "ax window scan exceeds": "ax-size-bound"})
+    result["nativeUniqueHeadingReads"] = len(re.findall(r"(?m)^MRK_QUALIFICATION_AX_HEADING=unique$", text))
     lowered = text.lower()
     result["boundedRefusalClasses"] = sorted({label for match, label in known_refusals.items() if match in lowered})
     result["failureSourceLines"] = sorted({int(n) for n in re.findall(r"NormalAppUITests\.swift:(\d{1,5}):\s+(?:error|failed)", text)})[:12]
