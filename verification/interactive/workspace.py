@@ -413,6 +413,10 @@ def main(work, action, mode):
         if mode == "git":
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
+        elif mode == "git-remaining":
+            from git_mutations import branch_mutations
+            record("git-unstage", lambda result: branch_mutations(ui, work, result, pick_project, menu, "unstage"))
+            record("git-branches", lambda result: branch_mutations(ui, work, result, pick_project, menu, "branches"))
         elif mode == "listing":
             record("listing-copy", lambda result: listing(ui, work, result, finish))
         elif mode == "listing-invalid":
@@ -441,7 +445,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = 1 if mode in {"git", "listing", "listing-invalid"} else 3
+    wanted = {"git": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 

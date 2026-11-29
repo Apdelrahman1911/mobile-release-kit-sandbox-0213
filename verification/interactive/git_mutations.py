@@ -7,7 +7,7 @@ from fixtures import git_write_fixture
 from macos_release_ui import need, until
 
 
-def branch_mutations(ui, work, result, choose_project, menu):
+def branch_mutations(ui, work, result, choose_project, menu, lane="all"):
     variables = {}
     verify = git_write_fixture(work, variables, result)
     project = Path(variables["TEST_RUNNER_MRK_BATCH_GIT_WRITE_PROJECT"])
@@ -80,52 +80,66 @@ def branch_mutations(ui, work, result, choose_project, menu):
             result["originalApplyStatusChecked"] = True
             ui.observe_label(outcome, role="heading", timeout=30)
 
+    def refresh_changes():
+        until(lambda: ui.observe_label("Refresh changes", role="button", timeout=5)["enabled"],
+              22, "original-git-refresh-never-became-enabled")
+        ui.click("Refresh changes", category="button", region=changes)
+        ui.observe_label("Local Git read finished", role="heading", timeout=55)
+
+    check_original()
+    result["originalRefsAndIndexReadBack"] = True
+    modified = original_bytes.replace(b"BUILD_NUMBER=1", b"BUILD_NUMBER=3")
+    need(modified != original_bytes, "fixture-staging-version-unchanged")
+    if lane == "unstage":
+        # This is fixture setup before opening Desktop's selected project. The
+        # resulting unstage remains a real, explicitly approved Desktop write.
+        version.write_bytes(modified)
+        observe_git("add", "--", "public/version.properties")
+        need(observe_git("show", ":public/version.properties") == modified, "prestaged-fixture-content-differs")
+        result["exactPreStagedFixture"] = True
     try:
         go_git()
-        check_original()
-        result["originalRefsAndIndexReadBack"] = True
-        # Only the fixture's tracked work changes here. Desktop owns all index writes.
-        modified = original_bytes.replace(b"BUILD_NUMBER=1", b"BUILD_NUMBER=3")
-        need(modified != original_bytes, "fixture-staging-version-unchanged")
-        version.write_bytes(modified)
-        ui.click("Refresh changes", category="button", region=changes)
-        ui.observe_label("Local Git read finished", role="heading", timeout=55)
-        ui.check_review_box("Select public/version.properties")
-        review("Review files to stage", "Stage these files", changes)
-        result["stageDisabledBeforeConsent"] = True
-        ui.click("Close review, keep draft", category="button", region=changes)
-        need(observe_git("diff", "--cached", "--name-only") == b"" and version.read_bytes() == modified,
-             "cancelled-stage-changed-index")
-        result["stageCancelPreservedIndex"] = True
-        review("Review files to stage", "Stage these files", changes)
-        def staged_bytes():
-            verified = (observe_git("diff", "--cached", "--name-only") == b"public/version.properties\n" and
-                        observe_git("show", ":public/version.properties") == modified and version.read_bytes() == modified)
-            if verified:
-                result["exactStage"] = True
-            return verified
-
-        approve("I reviewed all listed files, including any contents not shown here.", "Stage these files",
-                "Selected files staged", verify_index=staged_bytes)
-        result["stageTerminalObserved"] = True
-        ui.click("Refresh changes", category="button", region=changes)
-        ui.observe_label("Local Git read finished", role="heading", timeout=55)
-        _, unstage = ui.node("Review files to unstage", category="button", region=changes)
-        if not unstage["enabled"]:
+        if lane == "all":
+            version.write_bytes(modified)
+            refresh_changes()
             ui.check_review_box("Select public/version.properties")
-        review("Review files to unstage", "Unstage these files", changes)
-        def unstaged_bytes():
-            verified = (observe_git("diff", "--cached", "--name-only") == b"" and version.read_bytes() == modified
-                        and observe_git("rev-parse", "HEAD") == original_head)
-            if verified:
-                result["exactUnstage"] = True
-            return verified
+            review("Review files to stage", "Stage these files", changes)
+            result["stageDisabledBeforeConsent"] = True
+            ui.click("Close review, keep draft", category="button", region=changes)
+            need(observe_git("diff", "--cached", "--name-only") == b"" and version.read_bytes() == modified,
+                 "cancelled-stage-changed-index")
+            result["stageCancelPreservedIndex"] = True
+            review("Review files to stage", "Stage these files", changes)
+            def staged_bytes():
+                verified = (observe_git("diff", "--cached", "--name-only") == b"public/version.properties\n" and
+                            observe_git("show", ":public/version.properties") == modified and version.read_bytes() == modified)
+                if verified:
+                    result["exactStage"] = True
+                return verified
 
-        approve("I reviewed all listed files, including any contents not shown here.", "Unstage these files",
-                "Selected files unstaged", verify_index=unstaged_bytes)
-        result["unstageTerminalObserved"] = True
-        version.write_bytes(original_bytes)
-        need(observe_git("status", "--porcelain=v1") == b"", "switch-fixture-not-clean")
+            approve("I reviewed all listed files, including any contents not shown here.", "Stage these files",
+                    "Selected files staged", verify_index=staged_bytes)
+            result["stageTerminalObserved"] = True
+        if lane in {"all", "unstage"}:
+            refresh_changes()
+            _, unstage = ui.node("Review files to unstage", category="button", region=changes)
+            if not unstage["enabled"]:
+                ui.check_review_box("Select public/version.properties")
+            review("Review files to unstage", "Unstage these files", changes)
+            def unstaged_bytes():
+                verified = (observe_git("diff", "--cached", "--name-only") == b"" and version.read_bytes() == modified
+                            and observe_git("rev-parse", "HEAD") == original_head)
+                if verified:
+                    result["exactUnstage"] = True
+                return verified
+
+            approve("I reviewed all listed files, including any contents not shown here.", "Unstage these files",
+                    "Selected files unstaged", verify_index=unstaged_bytes)
+            result["unstageTerminalObserved"] = True
+            version.write_bytes(original_bytes)
+            need(observe_git("status", "--porcelain=v1") == b"", "switch-fixture-not-clean")
+            if lane == "unstage":
+                return
 
         reload()
         need(observe_git("for-each-ref", "refs/heads") == original_refs, "read-changed-original-ref-roster")
@@ -169,3 +183,6 @@ def branch_mutations(ui, work, result, choose_project, menu):
         result["originalIndexBytesPreserved"] = index.read_bytes() == original_index
         result["originalRefsPreserved"] = observe_git("for-each-ref", "refs/heads") == original_refs
         verify()
+        if lane == "unstage":
+            result["passed"] = bool(result.get("unstageTerminalObserved") and result["originalRefsPreserved"]
+                                    and result["checkedOutRefAtEnd"] == "refs/heads/main")
