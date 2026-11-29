@@ -69,6 +69,8 @@ SUITE_SCENARIOS = {
                             "memory-session-cancel-and-discard"},
     "config-review-webcontent": {"native-console-admission", "bound-native-project-selection",
                                  "cancel-original-config-save-confirmation", "interrupt-owned-webcontent-with-review"},
+    "config-apply": {"native-console-admission", "bound-native-project-selection",
+                     "cancel-original-config-save-confirmation", "apply-original-reviewed-config-and-readback"},
 }
 METADATA_TITLE = Path("public/store/android/en-US/title.txt")
 
@@ -218,7 +220,7 @@ def install(media, work, suite):
         (project / "public/first-listing").mkdir()
         (secondary / "public/second-listing").mkdir()
         (secondary / VERSION_FILE).write_bytes(b"VERSION_NAME=2.1.0\nBUILD_NUMBER=41\n")
-    if suite == "config-review-webcontent":
+    if suite in {"config-review-webcontent", "config-apply"}:
         (project / "public/store").mkdir()
         (project / "public/reviewed-listing").mkdir()
     if suite in {"android-text-fields", "ios-text-fields"}:
@@ -1215,6 +1217,33 @@ def observe(work, action, media, suite):
         need(file_roster(project) == original, "native-review-cancel-wrote-file")
         ui.qualification_step = "config-review-canceled-and-preserved-files"
 
+    def apply_original_reviewed_config():
+        need(results.get("originalConfigurationSaveInventory") is True and file_roster(project) == original,
+             "original-canceled-configuration-fixture-no-longer-matches")
+        ui.qualification_step = "config-apply-original-modal-exact-authority"
+        modal = "Apply this configuration save?"
+        click_ready("Apply reviewed save", region="Review and save project settings")
+        original_present(modal, role="heading")
+        control = original_present("Apply reviewed save", region=modal, role="button")
+        need(not control["enabled"], "configuration-apply-allowed-before-explicit-review")
+        need(file_roster(project) == original, "configuration-writes-existed-before-explicit-review")
+        click_ready("I reviewed this exact inventory", role="checkbox", region=modal, contains=True)
+        click_ready("Apply reviewed save", role="button", region=modal)
+        results["explicitOriginalConfigApplyDispatched"] = True
+        ui.qualification_step = "config-apply-original-terminal-and-byte-readback"
+        read_original_label("Submitted configuration saved")
+        after = file_roster(project)
+        changed = sorted(str(name) for name in original.keys() | after.keys() if original.get(name) != after.get(name))
+        need(changed == [".gitignore", "release/mobile-release.json"], "unexpected-config-apply-destination-roster")
+        config = json.loads((project / CONFIG_FILE).read_bytes())
+        need(config["metadata"]["root"] == "public/reviewed-listing", "saved-config-original-metadata-root")
+        need(not any(path.name.startswith(".mobile-release-config-") for path in project.iterdir()),
+             "unexpected-config-apply-journal")
+        results["originalConfigApplyTerminalReadback"] = {"changedPaths": changed,
+            "metadataRoot": config["metadata"]["root"], "unrelatedFilesUnchanged": True,
+            "configSha256": after[Path("release/mobile-release.json")], "ignoreSha256": after[Path(".gitignore")]}
+        ui.qualification_step = "config-apply-original-terminal-bytes-and-custody-verified"
+
     def interrupt_owned_review_document():
         need(results.get("originalConfigurationSaveInventory") is True,
              "exact-native-configuration-inventory-unverified")
@@ -1820,6 +1849,10 @@ print("native-original-close-requested")
             "config-review-webcontent": [
                 ("cancel-original-config-save-confirmation", config_save_cancel),
                 ("interrupt-owned-webcontent-with-review", interrupt_owned_review_document),
+            ],
+            "config-apply": [
+                ("cancel-original-config-save-confirmation", config_save_cancel),
+                ("apply-original-reviewed-config-and-readback", apply_original_reviewed_config),
             ],
         }
         if suite in new_journeys:
