@@ -223,6 +223,12 @@ class UI:
             event["responseBytes"] = len(json.dumps(result, ensure_ascii=False).encode())
             payload = result.get("result")
             if isinstance(payload, dict):
+                if name in {"element.find", "element.wait", "element.scroll_into_view"}:
+                    nodes = payload.get("nodes")
+                    if isinstance(nodes, list):
+                        event["matchedNodes"] = len(nodes)
+                    if name == "element.scroll_into_view":
+                        event["scrolls"] = payload.get("scrolls")
                 for key in ("settle", "diff"):
                     metric = payload.get(key)
                     if isinstance(metric, dict):
@@ -387,7 +393,7 @@ class UI:
     def page(self, title):
         self.click(title, category="button", region="Workspace navigation")
         heading = self.project_name if title == "Overview" and self.project_name else PAGE_HEADINGS[title]
-        self.reveal(heading, category="heading")
+        self.node(heading, category="heading")
 
     def pick(self, project, *, cancel=False):
         self.click("Open another project folder" if self.project_name else "Choose project folder", category="button")
@@ -652,7 +658,7 @@ def observe(work, action, media, suite):
 
     def startup():
         ui.page("Build tools")
-        ui.click("Advanced · app connection details", contains=True)
+        ui.click("Advanced · app connection details", category="disclosuretriangle", contains=True)
         ui.node("Bundled runtime", category="heading")
         need(call(str(CLI), "status", "--json", check=False).returncode == 3, "initial-cli-denial")
 
@@ -665,7 +671,7 @@ def observe(work, action, media, suite):
     def select_project(*, check_version=True):
         ui.page("Overview")
         ui.pick(project)
-        ui.click("Project details & saved observations", contains=True)
+        ui.click("Project details & saved observations", category="disclosuretriangle", contains=True)
         ui.node(str(project), category="statictext")
         ui.node("org.mrk.fixture", contains=True)
         if check_version:

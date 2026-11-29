@@ -11,7 +11,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from fixtures import (artifact_fixture, git_fixture, git_write_fixture, ignored_rule_fixture, initialization_fixture,
+from fixtures import (artifact_fixture, git_fixture, git_index_commit_fixture, git_write_fixture, ignored_rule_fixture, initialization_fixture,
                       interrupted_version_fixture, listing_fixture, rollback_fixture, workspace_fixture)
 
 GROUPS = {
@@ -35,16 +35,19 @@ GROUPS = {
         ("cli-prepare", "testCurrentManualVersionPrepare", ["C14"]),
         ("local-git", "testQualificationOriginalLocalGitRead", ["G01", "G05"]),
         ("git-writes", "testBatchedLocalGitWrites", ["G06"]),
+        ("git-index-commit", "testBatchedGitIndexAndCommit", ["G02", "G04"]),
         ("workflow-refusal", "testSyntheticProjectManagedWorkflowRefusal", ["G13", "G14"]),
         ("artifact-inspection", "testCurrentArtifactByteInspection", ["T14"]),
         ("version-recovery", "testBatchedSavedVersionRecovery", ["R01"]),
     ],
-    "ios-tools": [
+    "mobile-builds": [
         ("tools", "testQualificationXcodeDiagnostics", ["T01", "T04"]),
         ("ios-archive", "testSyntheticProjectUnsignedIOSArchive", ["T09"]),
+        ("android-sources", "testSyntheticProjectAndroidSourceSelection", ["T02"]),
     ],
     "isolated-vault": [
         ("idle-recovery", "testQualificationIdleRecoveryOriginal", ["R02", "R05"]),
+        ("vault-discard", "testQualifiedVaultDiscardReadback", ["V01", "V02"]),
         ("vault-records", "testQualifiedVaultRecordReadback", ["V01", "V02", "V03", "V04", "V08"]),
     ],
 }
@@ -55,15 +58,16 @@ FIXTURES = {
     "listing-copy": listing_fixture,
     "local-git": git_fixture,
     "git-writes": git_write_fixture,
+    "git-index-commit": git_index_commit_fixture,
     "initialization": initialization_fixture,
     "artifact-inspection": artifact_fixture,
     "version-recovery": interrupted_version_fixture,
 }
 
 EXTENSION_CASES = {
-    "workspace": {"config-rollback", "listing-copy", "switch-drafts"},
-    "local-operations": {"cli-grant", "cli-prepare", "local-git", "git-writes", "artifact-inspection"},
-    "ios-tools": {"tools", "ios-archive"},
+    "workspace": {"picker", "config-save", "config-rollback", "listing-copy", "initialization"},
+    "local-operations": {"git-writes", "artifact-inspection", "version-recovery"},
+    "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "isolated-vault": {"idle-recovery", "vault-records"},
 }
 

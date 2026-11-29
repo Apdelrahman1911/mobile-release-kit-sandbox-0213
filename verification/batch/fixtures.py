@@ -167,6 +167,12 @@ def workspace_fixture(work, env, result, *, blank):
         shutil.copytree(original, path)
         if blank:
             (path / "release/mobile-release.json").unlink()
+    if blank:
+        unsupported = owned / "MRK Qualification Unsupported"
+        unsupported.mkdir(mode=0o700)
+        (unsupported / "README.md").write_text("This fixture has no mobile toolchain hints.\n")
+        projects.append(unsupported)
+        env["TEST_RUNNER_MRK_QUALIFICATION_WORKSPACE_UNSUPPORTED"] = str(unsupported)
 
     def snapshot(path):
         return {item.relative_to(path).as_posix(): (item.lstat().st_ino, item.lstat().st_mode,
@@ -330,5 +336,34 @@ def git_write_fixture(work, env, result):
             and {name: (project / name).read_bytes() for name in tracked} == expected_files)
         result["passed"] = (result["passed"] and result["exactCurrentAndBranchReferences"]
                             and result["exactTrackedBytesAndCleanIndex"])
+        owned.cleanup()
+    return verify
+
+
+def git_index_commit_fixture(work, env, result):
+    owned, project = normalized_project(work)
+    git = ["/usr/bin/git", "--no-optional-locks", "-C", str(project)]
+
+    def read(*args):
+        return subprocess.check_output([*git, *args], env=env, timeout=20)
+
+    relative = "public/version.properties"
+    before = read("rev-parse", "HEAD").strip()
+    assert read("status", "--porcelain=v1") == b""
+    expected = b"VERSION_NAME=1.0.3\nBUILD_NUMBER=3\n"
+    (project / relative).write_bytes(expected)
+    env["TEST_RUNNER_MRK_BATCH_GIT_INDEX_PROJECT"] = str(project)
+
+    def verify():
+        result["exactCleanLocalCommit"] = (
+            read("symbolic-ref", "HEAD") == b"refs/heads/main\n"
+            and read("log", "-1", "--format=%P").strip() == before
+            and read("log", "-1", "--format=%an|%ae|%s").strip()
+            == b"Release Fixture|fixture@example.invalid|Disposable verified commit"
+            and read("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").strip() == relative.encode()
+            and read("show", "HEAD:" + relative) == (project / relative).read_bytes() == expected
+            and read("status", "--porcelain=v1") == b"" and read("remote") == b""
+        )
+        result["passed"] = result["passed"] and result["exactCleanLocalCommit"]
         owned.cleanup()
     return verify
