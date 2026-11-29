@@ -1,5 +1,5 @@
 diff --git a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift b/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
-index 15bd5cf..e462196 100644
+index 15bd5cf..c331d7e 100644
 --- a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
 +++ b/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
 @@ -1,4 +1,5 @@
@@ -1409,7 +1409,7 @@ index 15bd5cf..e462196 100644
              try fixture.assertUnchanged()
          }
          let projectTitle = URL(fileURLWithPath: fixture.projectPath).lastPathComponent
-@@ -6753,74 +7728,178 @@ final class NormalAppUITests: XCTestCase {
+@@ -6753,73 +7728,183 @@ final class NormalAppUITests: XCTestCase {
          }
      }
  
@@ -1572,9 +1572,6 @@ index 15bd5cf..e462196 100644
              try press(review, "Review exact copy choices", renderer: renderer, failures: Self.imageFailures, timeout: 48)
 -            _ = try waitElement(review.staticTexts.matching(identifier: target), in: review, timeout: 24)
 +            try freshExactHeading(target, in: review)
-+            let metadata = review.staticTexts.matching(identifier: "PNG · 1080 × 1920 pixels")
-+            try require(metadata.element(boundBy: 0).waitForExistence(timeout: try remaining(16)),
-+                        "review did not show the PNG format and exact source dimensions")
              let consent = try waitElement(named(review, "Fresh local action confirmation"), in: review, timeout: 24)
              let apply = try unique(consent.buttons.matching(identifier: "Confirm local image copy"), "image Apply is ambiguous")
              let checkbox = try unique(consent.checkBoxes, "image consent is ambiguous")
@@ -1585,12 +1582,22 @@ index 15bd5cf..e462196 100644
 -            try press(consent, "Confirm local image copy", renderer: renderer, failures: Self.imageFailures)
 -            _ = try waitElement(review.staticTexts.matching(identifier: "Reviewed public images copied locally"),
 -                                in: review, timeout: 48, failures: Self.imageFailures)
+-            try require(try Data(contentsOf: destination) == Data(contentsOf: source), "copied bytes differ from their original")
 +            try batchScreen("listing-consent", window: window)
 +            try batchApprove(checkbox, enabling: apply, renderer: renderer, input: .pointer)
 +            apply.click()
 +            try freshExactHeading("Reviewed public images copied locally", in: review)
-             try require(try Data(contentsOf: destination) == Data(contentsOf: source), "copied bytes differ from their original")
-         }
++            let copied = try Data(contentsOf: destination)
++            try require(copied == Data(contentsOf: source), "copied bytes differ from their original")
++            try require(copied.prefix(8) == Data([137, 80, 78, 71, 13, 10, 26, 10]),
++                        "the actual copied image does not have the PNG signature")
++            guard let image = NSBitmapImageRep(data: copied) else {
++                throw Refusal.condition("the copied PNG could not be decoded")
++            }
++            try require(image.pixelsWide == 1080 && image.pixelsHigh == 1920,
++                        "the copied image dimensions differ")
++            print("MRK_BATCH_CONTROL=exact-png-bytes-and-dimensions")
++        }
 +        try stage("current-listing-duplicate-preserved") {
 +            let review = try choose(source)
 +            _ = try waitElement(review.staticTexts.matching(identifier: "Identical bytes are always preserved; no replacement is needed."),
@@ -1611,11 +1618,10 @@ index 15bd5cf..e462196 100644
 +                        "invalid PNG admitted a review or altered the existing successful copy")
 +            try press(review, "Cancel / close original review", renderer: renderer)
 +            _ = try waitElement(panel.buttons.matching(identifier: "Choose image files…"), in: panel, enabled: true, timeout: 36)
-+        }
+         }
          try stage("current-listing-normal-quit") {
              let sheet = try quitSheet(app, window)
-             try click(sheet.buttons.matching(identifier: "Quit"), "the original Quit was unavailable")
-@@ -6912,13 +7991,21 @@ final class NormalAppUITests: XCTestCase {
+@@ -6912,13 +7997,21 @@ final class NormalAppUITests: XCTestCase {
          }
      }
  
@@ -1638,7 +1644,7 @@ index 15bd5cf..e462196 100644
                                  options: .regularExpression) != nil,
                let pin = env["MRK_NORMAL_UI_APPLICATION_SOURCE"],
                pin.range(of: #"^[0-9a-f]{40}$"#, options: .regularExpression) != nil else {
-@@ -6930,16 +8017,12 @@ final class NormalAppUITests: XCTestCase {
+@@ -6930,16 +8023,12 @@ final class NormalAppUITests: XCTestCase {
          let caller = project.appendingPathComponent(".github/workflows/mobile-preflight.yml")
          let files = FileManager.default
          let (app, window, renderer) = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"),
@@ -1658,7 +1664,7 @@ index 15bd5cf..e462196 100644
              try expand(renderer, prefix: "Advanced: prepare release files together", renderer: renderer)
              try require(files.fileExists(atPath: config.path) && !files.fileExists(atPath: saved.path)
                          && !files.fileExists(atPath: caller.path), "the existing initialization fixture differs")
-@@ -6953,49 +8036,92 @@ final class NormalAppUITests: XCTestCase {
+@@ -6953,49 +8042,92 @@ final class NormalAppUITests: XCTestCase {
          let checkbox = section.checkBoxes.matching(identifier: "I reviewed the complete plan above and confirm these local file creations and ignore additions.")
  
          @MainActor func observe(_ text: String, prefix: Bool = false) throws {
@@ -1770,7 +1776,7 @@ index 15bd5cf..e462196 100644
          }
          try stage("current-initialization-cancel-review") {
              try replace(pinField, with: pin, renderer: renderer)
-@@ -7008,9 +8134,19 @@ final class NormalAppUITests: XCTestCase {
+@@ -7008,9 +8140,19 @@ final class NormalAppUITests: XCTestCase {
                          "review cancellation did not preserve original targets")
          }
          try stage("current-initialization-consented-create") {
@@ -1793,7 +1799,7 @@ index 15bd5cf..e462196 100644
          }
          try stage("current-initialization-noop") {
              try initialize(result: "All target files already matched and were preserved.")
-@@ -7038,32 +8174,29 @@ final class NormalAppUITests: XCTestCase {
+@@ -7038,32 +8180,29 @@ final class NormalAppUITests: XCTestCase {
          executionTimeAllowance = 300
          try beginCase(seconds: 300)
          guard let project = ProcessInfo.processInfo.environment["MRK_CURRENT_ARTIFACT_PROJECT"],
@@ -1832,7 +1838,7 @@ index 15bd5cf..e462196 100644
          ] {
              try stage(stageName) {
                  let source = inputs.appendingPathComponent(file)
-@@ -7081,9 +8214,8 @@ final class NormalAppUITests: XCTestCase {
+@@ -7081,9 +8220,8 @@ final class NormalAppUITests: XCTestCase {
                  try require(!inspect.isEnabled, "artifact inspection failed to wait for explicit consent")
                  let checkbox = try waitElement(controls(review, [.checkBox], label: "I understand this inspects only the selected bytes", prefix: true),
                                                 in: review, enabled: true)
@@ -1844,7 +1850,7 @@ index 15bd5cf..e462196 100644
                  let result = try waitElement(named(renderer, "Artifact byte inspection result"), in: renderer, timeout: 55)
                  _ = try waitElement(result.staticTexts.matching(identifier: "Recorded artifact checks"), in: result, timeout: 24)
                  let shownDigest = result.staticTexts.matching(NSPredicate(format: "title CONTAINS %@ OR label CONTAINS %@", digest, digest))
-@@ -7093,6 +8225,7 @@ final class NormalAppUITests: XCTestCase {
+@@ -7093,6 +8231,7 @@ final class NormalAppUITests: XCTestCase {
                                                     in: result, timeout: 24)
                  _ = try waitElement(structureRow.staticTexts.matching(identifier: structure), in: structureRow)
                  try require(try Data(contentsOf: source) == bytes, "artifact inspection altered the selected bytes")
@@ -1852,7 +1858,7 @@ index 15bd5cf..e462196 100644
                  try press(renderer, "Discard selection and review", renderer: renderer, timeout: 24)
              }
          }
-@@ -7315,33 +8448,9 @@ final class NormalAppUITests: XCTestCase {
+@@ -7315,33 +8454,9 @@ final class NormalAppUITests: XCTestCase {
          projectRequireDiagnosticEmitted = false
          projectNavigationDiagnosticPhases.removeAll()
          defer { projectRequireDiagnosticMethod = nil }
@@ -1888,7 +1894,7 @@ index 15bd5cf..e462196 100644
          @MainActor func selected(_ label: String, relative: String) throws {
              let fields = controls(renderer, [.textField], label: label, prefix: true)
              let field = ["Committed version file": "version", "Xcode project": "project",
-@@ -7371,48 +8480,55 @@ final class NormalAppUITests: XCTestCase {
+@@ -7371,48 +8486,55 @@ final class NormalAppUITests: XCTestCase {
              try fixture.assertUnchanged()
          }
          try stage("field-version") {
@@ -1961,7 +1967,7 @@ index 15bd5cf..e462196 100644
              try fixture.assertUnchanged()
          }
          try stage("quit") {
-@@ -7450,7 +8566,7 @@ final class NormalAppUITests: XCTestCase {
+@@ -7450,7 +8572,7 @@ final class NormalAppUITests: XCTestCase {
              } else {
                  profile = .sameBuild
              }
@@ -1970,7 +1976,7 @@ index 15bd5cf..e462196 100644
          }
          guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary launch returned no original") }
          let fixture = LocalFixture()
-@@ -7458,21 +8574,17 @@ final class NormalAppUITests: XCTestCase {
+@@ -7458,21 +8580,17 @@ final class NormalAppUITests: XCTestCase {
          try stage("fixture") { try fixture.prepare() }
  
          try stage("project-cancel") {
@@ -1996,7 +2002,7 @@ index 15bd5cf..e462196 100644
              // Fixed public fixture expectations only. Snapshot before the original
              // wait; never inspect new AX values after its first failure.
              let identity = renderer.staticTexts.matching(identifier: "org.fixture.app")
-@@ -7494,14 +8606,14 @@ final class NormalAppUITests: XCTestCase {
+@@ -7494,14 +8612,14 @@ final class NormalAppUITests: XCTestCase {
              let candidate = try field(renderer, "Candidate branch")
              try require(candidate.value as? String == "main", "saved candidate branch was not loaded")
              try replace(candidate, with: "qa-candidate", renderer: renderer)
@@ -2013,7 +2019,7 @@ index 15bd5cf..e462196 100644
              try require(field(renderer, "Android locales, entry 2").value as? String == "fr-FR", "navigation lost the locale draft")
              try press(renderer, "Validate only", renderer: renderer)
              _ = try waitElement(renderer.staticTexts.matching(NSPredicate(format: "value == %@", "Format validation complete")), in: renderer,
-@@ -7568,7 +8680,7 @@ final class NormalAppUITests: XCTestCase {
+@@ -7568,7 +8686,7 @@ final class NormalAppUITests: XCTestCase {
              try fixture.accept("workflows")
          }
          try stage("text") {
@@ -2022,7 +2028,7 @@ index 15bd5cf..e462196 100644
              let editor = try waitElement(named(renderer, "Configured public locale text")
                  .containing(.button, identifier: "Validate text"), in: renderer)
              try select(editor, label: "Saved platform / locale", value: "android / fr-FR", renderer: renderer)
-@@ -7638,7 +8750,7 @@ final class NormalAppUITests: XCTestCase {
+@@ -7638,7 +8756,7 @@ final class NormalAppUITests: XCTestCase {
          }
          if includeImages {
              try stage("images-cancel") {
@@ -2031,7 +2037,7 @@ index 15bd5cf..e462196 100644
                  let picker = try waitElement(named(renderer, "Localized screenshot and image import"), in: renderer)
                  try select(picker, label: "Listing platform", value: "Android", renderer: renderer)
                  try select(picker, label: "Listing language / locale", value: "fr-FR", renderer: renderer)
-@@ -7818,7 +8930,7 @@ final class NormalAppUITests: XCTestCase {
+@@ -7818,7 +8936,7 @@ final class NormalAppUITests: XCTestCase {
          executionTimeAllowance = 300
          try beginCase(seconds: 300)
          var launched: (XCUIApplication, XCUIElement, XCUIElement)?
@@ -2040,7 +2046,7 @@ index 15bd5cf..e462196 100644
          guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary launch returned no original") }
          let fixture = LocalFixture()
          ownedFixture = fixture
-@@ -7845,6 +8957,14 @@ final class NormalAppUITests: XCTestCase {
+@@ -7845,6 +8963,14 @@ final class NormalAppUITests: XCTestCase {
              try require(named(renderer, "Documents agree").count == 0,
                          "a previous observation is still presented as a current document result")
          }
@@ -2055,7 +2061,7 @@ index 15bd5cf..e462196 100644
          @MainActor func releaseSeparation() throws {
              for label in ["Candidate evidence producer run ID", "Original artifact source commit", "Original marketing version", "Original build number"] {
                  let input = try field(renderer, label)
-@@ -7857,17 +8977,14 @@ final class NormalAppUITests: XCTestCase {
+@@ -7857,17 +8983,14 @@ final class NormalAppUITests: XCTestCase {
                  "saved evidence acquired a prepared review or dispatch authority")
          }
          try stage("evidence-project-open") {
@@ -2076,7 +2082,7 @@ index 15bd5cf..e462196 100644
              let selected = try waitElement(controls(renderer, [.popUpButton, .comboBox], label: "Evidence stage", prefix: true), in: renderer)
              try require(selected.value as? String == "Candidate", "initial evidence stage is not candidate")
              try press(renderer, "Choose evidence folder", renderer: renderer)
-@@ -7888,13 +9005,16 @@ final class NormalAppUITests: XCTestCase {
+@@ -7888,13 +9011,16 @@ final class NormalAppUITests: XCTestCase {
              try fixture.assertUnchanged()
          }
          try stage("evidence-shared-navigation") {
@@ -2096,7 +2102,7 @@ index 15bd5cf..e462196 100644
              _ = try waitStaticText(renderer, matching: .contains(guidance))
              _ = try unique(renderer.staticTexts.matching(identifier: warning), "shared recovery warning differs")
              try require(renderer.staticTexts.matching(identifier: "No current saved-document guidance. Project recovery remains unassessed.").count == 0,
-@@ -7902,7 +9022,7 @@ final class NormalAppUITests: XCTestCase {
+@@ -7902,7 +9028,7 @@ final class NormalAppUITests: XCTestCase {
              try fixture.assertUnchanged()
          }
          try stage("evidence-stage-and-cancel") {
@@ -2105,7 +2111,7 @@ index 15bd5cf..e462196 100644
              try select(renderer, label: "Evidence stage", value: "External testing", renderer: renderer)
              try currentDocuments() // Stage choice alone does not stale the existing result.
              let inspect = try unique(renderer.buttons.matching(identifier: "Inspect documents"), "Inspect control missing")
-@@ -7912,16 +9032,19 @@ final class NormalAppUITests: XCTestCase {
+@@ -7912,16 +9038,19 @@ final class NormalAppUITests: XCTestCase {
              try click(sheet.buttons.matching(identifier: "Cancel"), "replacement evidence Cancel unavailable")
              try waitGone(sheet)
              _ = try waitElement(renderer.staticTexts.matching(identifier: "Original operation cancelled and settled. No new result was accepted."), in: renderer, failures: failures)
@@ -2130,7 +2136,7 @@ index 15bd5cf..e462196 100644
              try fixture.assertUnchanged()
              let sheet = try quitSheet(app, window)
              try click(sheet.buttons.matching(identifier: "Quit"), "saved-evidence normal Quit unavailable")
-@@ -7939,7 +9062,7 @@ final class NormalAppUITests: XCTestCase {
+@@ -7939,7 +9068,7 @@ final class NormalAppUITests: XCTestCase {
          executionTimeAllowance = 300
          try beginCase(seconds: 300)
          var launched: (XCUIApplication, XCUIElement, XCUIElement)?
@@ -2139,7 +2145,7 @@ index 15bd5cf..e462196 100644
          guard let (app, window, renderer) = launched else { throw Refusal.condition("ordinary launch returned no original") }
          let fixture = LocalFixture()
          ownedFixture = fixture
-@@ -7960,13 +9083,10 @@ final class NormalAppUITests: XCTestCase {
+@@ -7960,13 +9089,10 @@ final class NormalAppUITests: XCTestCase {
          }
  
          try stage("workflow-refusal-project-open") {
@@ -2155,7 +2161,7 @@ index 15bd5cf..e462196 100644
              _ = try waitForSnapshotIdentity(renderer.staticTexts.matching(identifier: "org.fixture.app"), in: renderer)
              try fixture.assertUnchanged()
          }
-@@ -8112,19 +9232,16 @@ final class NormalAppUITests: XCTestCase {
+@@ -8112,19 +9238,16 @@ final class NormalAppUITests: XCTestCase {
          executionTimeAllowance = 300
          try beginCase(seconds: 300)
          var launched: (XCUIApplication, XCUIElement, XCUIElement)?
@@ -2178,7 +2184,7 @@ index 15bd5cf..e462196 100644
              _ = try waitForSnapshotIdentity(renderer.staticTexts.matching(identifier: "org.fixture.app"), in: renderer)
              try fixture.assertUnchanged()
          }
-@@ -8352,19 +9469,16 @@ final class NormalAppUITests: XCTestCase {
+@@ -8352,19 +9475,16 @@ final class NormalAppUITests: XCTestCase {
          try beginCase(seconds: 300)
          let profile = try normalJourneyProfile(for: "saved-checks-test.xcresult")
          var launched: (XCUIApplication, XCUIElement, XCUIElement)?
@@ -2201,7 +2207,7 @@ index 15bd5cf..e462196 100644
              _ = try waitForSnapshotIdentity(renderer.staticTexts.matching(identifier: "org.fixture.app"), in: renderer)
              try fixture.assertUnchanged()
          }
-@@ -8373,7 +9487,7 @@ final class NormalAppUITests: XCTestCase {
+@@ -8373,7 +9493,7 @@ final class NormalAppUITests: XCTestCase {
          let historical = "This retained observation is historical; it is not recovery permission for the current context."
          var selected: XCUIElement?
          try stage("recovery-idle-inspect") {
@@ -2210,7 +2216,7 @@ index 15bd5cf..e462196 100644
              let panel = try waitElement(named(renderer, "Inspect first, then review what can safely be recovered")
                  .containing(.button, identifier: "Help: Project build-input recovery"), in: renderer)
              selected = panel
-@@ -8741,68 +9855,6 @@ final class NormalAppUITests: XCTestCase {
+@@ -8741,68 +9861,6 @@ final class NormalAppUITests: XCTestCase {
          try need(app.wait(for: .notRunning, timeout: try clock.remaining(10, before: end, cleanup: true)))
      }
  
@@ -2279,7 +2285,7 @@ index 15bd5cf..e462196 100644
  
      @MainActor func testSyntheticProjectUnsignedIOSArchive() throws {
          packagedRequireDiagnosticActive = true
-@@ -8834,33 +9886,51 @@ final class NormalAppUITests: XCTestCase {
+@@ -8834,33 +9892,51 @@ final class NormalAppUITests: XCTestCase {
                                  "saved-version scope cannot supply an iOS archive")
                      profile = fixedResume == nil ? .sameBuild : .fixedCarrierResume
                  }
@@ -2345,7 +2351,7 @@ index 15bd5cf..e462196 100644
                  let text = try iosPublicText(review)
                  for expected in ["ios/MRKObserved.xcodeproj", "MRKObserved", "Release", "org.example.mrk.observed", "Saved preparation is not configured."] {
                      try require(text.contains(expected), "iOS saved unsigned selection differs")
-@@ -8886,7 +9956,7 @@ final class NormalAppUITests: XCTestCase {
+@@ -8886,7 +9962,7 @@ final class NormalAppUITests: XCTestCase {
                      in: panel, timeout: 750, failures: failures)
                  try reveal(result, in: renderer)
                  observed = try iosResult(result, identity: pair)
@@ -2354,7 +2360,7 @@ index 15bd5cf..e462196 100644
                  try require(try iosCurrentArchiveIdentity(status) == pair, "iOS terminal status identity differs")
                  let text = try iosPublicText(status)
                  for required in ["iOS request finished", "Xcode version: known exit 0.", "iOS SDK selection: known exit 0.",
-@@ -9736,6 +10806,1272 @@ final class NormalAppUITests: XCTestCase {
+@@ -9736,6 +10812,1272 @@ final class NormalAppUITests: XCTestCase {
          print((candidateInputs ? "MRK_MACOS_ANDROID_CANDIDATE_INPUTS_UI=" : "MRK_MACOS_ANDROID_SIGNED_BUILD_UI=") + String(decoding: raw, as: UTF8.self))
      }
  
