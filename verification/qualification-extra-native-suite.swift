@@ -6771,8 +6771,10 @@ final class NormalAppUITests: XCTestCase {
         let fixture = try qualificationOpenFixture(window, renderer)
         @MainActor func defaults() throws {
             let navigation = try waitElement(named(renderer, "Configuration groups"), in: renderer, timeout: 15)
-            let button = try waitElement(controls(navigation, [.button], label: "Project defaults", prefix: true),
-                                         in: navigation, enabled: true, timeout: 15)
+            let label = #"^(?:3\s*[,.:\-]?\s*)?Project defaults$"#
+            let buttons = navigation.buttons.matching(NSPredicate(format: "label MATCHES %@ OR title MATCHES %@", label, label))
+            let button = try waitElement(buttons, in: navigation, enabled: true, timeout: 15)
+            try reveal(button, in: renderer)
             button.click()
             try freshExactHeading("3. Review the project defaults", in: renderer)
         }

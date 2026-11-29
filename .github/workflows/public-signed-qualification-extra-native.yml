@@ -1,4 +1,4 @@
-name: Exact signed Desktop XCTest heading and original saved state readback
+name: Exact signed Desktop configuration numbered group and explicit Apply
 on:
   push:
     branches: [verify/exact-0213-feature-coverage]
@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        case: [fresh-ten-routes, fresh-config-apply]
+        case: [fresh-config-apply]
     env:
       MRK_XCTEST_CASE: ${{ matrix.case }}
       MRK_SOURCE: '40cb526bab5fa275cf1cfa87240af809ec421e7c'
@@ -84,7 +84,7 @@ jobs:
           test -z "${GH_TOKEN:-}"
           file=desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
           overlay=../sandbox/verification/qualification-extra-native-suite.swift
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == 'd853bf199df551512d59fada661d0b2ce821ac6c321d185084d394dac4c1ed82' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '3599df5cc826b4624c612a1527115d367223d6bc499368316b6d2db3c62cdfb3' ]]
           cp "$overlay" "$file"
           [[ $(git diff --name-only) == "$file" ]]
           git diff --check
