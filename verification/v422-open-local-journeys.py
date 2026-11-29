@@ -1313,7 +1313,8 @@ print("native-original-close-requested")
         results["postCrashNativeQuitCompleted"] = True
         ui.qualification_step = "webcontent-ordinary-relaunch-after-native-quit"
         call("/usr/bin/open", "-a", str(APP))
-        ui.reopened_payload_pid(pid)
+        new_pid = until(lambda: ui.reopened_payload_pid(pid), 28, "normal-relaunch-no-new-payload")
+        results["postCrashDifferentPayloadOnRelaunch"] = new_pid != pid
         ui.attach_original_window()
         original_present("Get your app ready.", role="heading")
         need(file_roster(project) == original, "webcontent-relaunch-changed-project-files")

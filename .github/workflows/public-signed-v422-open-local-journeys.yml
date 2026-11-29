@@ -11,7 +11,7 @@ permissions:
   attestations: read
 
 concurrency:
-  group: macos-release-ui-40cb526bab5fa275cf1cfa87240af809ec421e7c-v422-picker-stock-ui-supplement-readback-open-local-journeys-webkit-native-quit
+  group: macos-release-ui-40cb526bab5fa275cf1cfa87240af809ec421e7c-v422-picker-stock-ui-supplement-readback-open-local-journeys-webkit-native-relaunch
   cancel-in-progress: false
 
 jobs:
@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           overlay=sandbox-test-source/verification/v422-open-local-journeys.py
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '7ec86103cfa0eb4314194afc5d75025bffdc5eebcb298491fac051bf0df494e3' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == 'f87abe73486870ce99436e727d7efa6cb5dfd3f66b65fde0067ca47c0ff23dab' ]]
           cp "$overlay" desktop/tools/macos_release_ui.py
       - name: Bind assets and attestations and install the exact signed DMG
         env:
