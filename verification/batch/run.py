@@ -38,6 +38,7 @@ GROUPS = {
         ("idle-recovery", "testQualificationIdleRecoveryOriginal", ["R02", "R05"]),
         ("cli-grant", "testCurrentGuidedWorkspaceAndCli", ["C02", "C03", "C04"]),
         ("cli-prepare", "testCurrentManualVersionPrepare", ["C14"]),
+        ("cli-prepare-save", "testCurrentApprovedCliVersionSave", ["C14"]),
         ("local-git", "testQualificationOriginalLocalGitRead", ["G01", "G05"]),
         ("git-init", "testQualifiedEmptyLocalRepository", ["G05"]),
         ("git-writes", "testBatchedLocalGitWrites", ["G06"]),
@@ -46,6 +47,7 @@ GROUPS = {
         ("artifact-inspection", "testCurrentArtifactByteInspection", ["T14"]),
         ("saved-release-evidence", "testSyntheticProjectSavedReleaseEvidence", ["T14", "T15"]),
         ("version-recovery", "testBatchedSavedVersionRecovery", ["R01"]),
+        ("store-missing-credentials", "testTargetedStoreAccessWithoutCredentials", []),
     ],
     "mobile-builds": [
         ("tools", "testQualificationXcodeDiagnostics", ["T01", "T04"]),
@@ -75,8 +77,9 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
-    "workspace": {"metadata-title", "listing-copy", "initialization-pins", "initialization"},
-    "local-operations": {"offline", "cli-prepare", "local-git", "git-init", "git-writes", "git-index-commit", "artifact-inspection"},
+    "workspace": {"listing-copy", "initialization-pins", "initialization"},
+    "local-operations": {"cli-grant", "cli-prepare", "cli-prepare-save", "local-git", "git-init", "git-writes",
+                         "git-index-commit", "artifact-inspection", "version-recovery", "store-missing-credentials"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "vault-discard": {"vault-discard"},
     "isolated-vault": {"vault-records"},
@@ -150,7 +153,7 @@ def bounded_trace(content, method, returncode):
         )[:10],
         "launchStages": re.findall(r"(?m)^MRK_NORMAL_PROJECT_LAUNCH_STAGE=([a-z-]{1,24})$", content)[:32],
         "cliVersion": re.findall(
-            r"(?m)^MRK_NORMAL_CLI_VERSION=cut=(status|projects|version-edit-prepare|version-edit-status|version-edit-cancel);exit=(\d{1,3});kind=([a-z-]{1,32});phase=([a-z-]{1,12});error=([a-z_]{1,24})$",
+            r"(?m)^MRK_NORMAL_CLI_VERSION=cut=(status|projects|version-edit-prepare|version-edit-status|version-edit-cancel|version-edit-submit);exit=(\d{1,3});kind=([a-z-]{1,32});phase=([a-z-]{1,12});error=([a-z_]{1,24})$",
             content,
         )[:24],
         "nativeVersionReasons": re.findall(r"(?m)^MRK_BATCH_VERSION_REASON=([a-z_]{1,24})$", content)[:8],
@@ -203,7 +206,7 @@ def execute_case(case, env, xctestrun, work, result_dir, identity):
         elif ident in ("switch-drafts", "new-draft"):
             verify = workspace_fixture(work, env, result, blank=ident == "new-draft")
         album = work / f"{ident}.xcresult"
-        limit = 300
+        limit = 420 if ident == "listing-copy" else 300
         if ident == "ios-archive":
             env.pop("TEST_RUNNER_MRK_NORMAL_UI_CURRENT_ORDINARY")
             env["TEST_RUNNER_MRK_NORMAL_UI_CURRENT_IOS_TOOLS"] = "current-candidate-ios-tools-only-v1"

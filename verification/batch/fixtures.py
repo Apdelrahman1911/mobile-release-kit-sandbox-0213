@@ -103,21 +103,26 @@ def listing_fixture(work, env, result):
     pixels = (b'\x00' + b'\x24\x6a\xa8' * width) * height
     image = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
     image += chunk(b'IDAT', zlib.compress(pixels, level=6)) + chunk(b'IEND', b'')
-    source = fixture / '01.png'
+    source = fixture / 'لقطة.png'
     source.write_bytes(image)
-    target = 'public/store/android/fr-FR/images/phoneScreenshots/01.png'
+    invalid = fixture / 'invalid.png'
+    invalid_bytes = b'MRK disposable invalid PNG fixture'
+    invalid.write_bytes(invalid_bytes)
     before = inventory(project)
     index = project / '.git/index'
     before_index = index.read_bytes()
     source_hash = hashlib.sha256(image).hexdigest()
+    target = f'public/store/android/fr-FR/images/phoneScreenshots/image-01-{source_hash[:12]}.png'
     assert target not in before
     env['TEST_RUNNER_MRK_CURRENT_LISTING_PROJECT'] = str(project)
+    env['TEST_RUNNER_MRK_CURRENT_LISTING_TARGET'] = target
 
     def verify(owned_fixture=temporary):
         after = inventory(project)
         result['originalProjectFilesPreserved'] = all(after.get(key) == value for key, value in before.items())
         result['originalGitIndexPreserved'] = index.read_bytes() == before_index
-        result['originalSourceBytesPreserved'] = hashlib.sha256(source.read_bytes()).hexdigest() == source_hash
+        result['originalSourceBytesPreserved'] = (hashlib.sha256(source.read_bytes()).hexdigest() == source_hash
+                                                 and invalid.read_bytes() == invalid_bytes)
         result['copyByteIdentical'] = set(after) == set(before) | {target} and after.get(target) == source_hash
         if result['passed']:
             result['passed'] = all(result[key] for key in ('originalProjectFilesPreserved', 'originalGitIndexPreserved',
