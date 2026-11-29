@@ -25,9 +25,6 @@ jobs:
           repository: Apdelrahman1911/mobile-release-kit
           ref: 40cb526bab5fa275cf1cfa87240af809ec421e7c
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
-        with:
-          python-version: '3.12'
       - name: Execute the two independent exact-source groups
         shell: bash
         run: |
@@ -37,7 +34,8 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/exact-writer-fixtures.XXXXXXXX")"
           mkdir -m 700 "$work/output" "$work/git" "$work/writers"
           printf 'MRK_WRITER_OUTPUT=%s\n' "$work/output" >> "$GITHUB_ENV"
-          python_path="$(command -v python)"
+          python_path=/usr/bin/python3
+          "$python_path" -I -B -c 'import sys; assert sys.version_info[:2] == (3, 12)'
           paths="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/desktop:$GITHUB_WORKSPACE/tests/unit"
           fixture() {
             group="$1"
