@@ -2104,7 +2104,7 @@
                  try require(try iosCurrentArchiveIdentity(status) == pair, "iOS terminal status identity differs")
                  let text = try iosPublicText(status)
                  for required in ["iOS request finished", "Xcode version: known exit 0.", "iOS SDK selection: known exit 0.",
-@@ -9736,6 +10617,1267 @@
+@@ -9736,6 +10617,1291 @@
          print((candidateInputs ? "MRK_MACOS_ANDROID_CANDIDATE_INPUTS_UI=" : "MRK_MACOS_ANDROID_SIGNED_BUILD_UI=") + String(decoding: raw, as: UTF8.self))
      }
  
@@ -2671,10 +2671,34 @@
 +                try fixture.assertStoreUnchanged()
 +            }
 +            try stage("batch-vault-empty-lock-settle") {
-+                try lockPrivateVault(storage, renderer: renderer, fixture: fixture)
++                try press(storage, "Lock vault…", renderer: renderer, failures: Self.privateInputFailures)
++                let consent = try waitElement(named(storage, "Confirm private-input lock"), in: storage,
++                                              failures: Self.privateInputFailures)
++                try press(consent, "Lock vault", renderer: renderer, failures: Self.privateInputFailures)
++                try waitGone(consent)
++                _ = try waitElement(storage.staticTexts.matching(identifier: "Storage closed"), in: storage,
++                                    timeout: 48, failures: Self.privateInputFailures)
++                let operation = try waitElement(named(storage, "Private-input operation"), in: storage,
++                                                timeout: 48, failures: Self.privateInputFailures)
++                let action = try waitElement(named(operation, "Private-input operation action"), in: storage,
++                                             failures: Self.privateInputFailures)
++                let terminal = try waitElement(action.staticTexts.matching(NSPredicate(
++                    format: "identifier IN %@", ["initialize", "lock"])), in: storage,
++                    timeout: 24, failures: Self.privateInputFailures)
++                if terminal.identifier == "initialize" {
++                    try privateStatus(storage, action: "initialize", mutation: true)
++                    print("MRK_BATCH_CONTROL=vault-retained-initialization")
++                } else {
++                    try privateStatus(storage, action: "lock")
++                    print("MRK_BATCH_CONTROL=vault-original-lock")
++                }
++                try privateRecordCount(storage, count: 0, assigned: 0)
++                try fixture.assertStoreUnchanged()
 +            }
 +            try stage("batch-vault-empty-open-locked") {
 +                try press(storage, "Check storage status", renderer: renderer, failures: Self.privateInputFailures)
++                _ = try waitElement(storage.buttons.matching(identifier: "Check storage status"), in: storage,
++                                    enabled: true, timeout: 24, failures: Self.privateInputFailures)
 +                try press(storage, "Open encrypted vault", renderer: renderer, failures: Self.privateInputFailures)
 +                try privateStatus(storage, action: "open-vault")
 +                _ = try waitElement(storage.staticTexts.matching(identifier: "Encrypted vault · locked"), in: storage,

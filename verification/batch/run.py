@@ -53,7 +53,7 @@ GROUPS = {
         ("android-sources", "testSyntheticProjectAndroidSourceSelection", ["T02"]),
     ],
     "vault-discard": [
-        ("vault-discard", "testQualifiedVaultDiscardReadback", ["V01", "V02"]),
+        ("vault-discard", "testQualifiedVaultDiscardReadback", ["V01"]),
     ],
     "isolated-vault": [
         ("vault-records", "testQualifiedVaultRecordReadback", ["V01", "V02", "V03", "V04", "V08"]),
