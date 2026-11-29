@@ -6806,14 +6806,20 @@ final class NormalAppUITests: XCTestCase {
             try fixture.accept("config")
         }
         try stage("fresh-config-independent-reload") {
-            try freshNavigate("Overview", heading: URL(fileURLWithPath: fixture.projectPath).lastPathComponent, window: window, renderer: renderer)
-            try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
-            try press(renderer, "Read project settings again", renderer: renderer, timeout: 20)
-            _ = try waitElement(renderer.buttons.matching(identifier: "Read project settings again"),
-                                in: renderer, enabled: true, timeout: 24, failures: Self.guidedWorkspaceFailures)
-            try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
-            try freshNavigate("Project settings", heading: "Set up your project", window: window, renderer: renderer)
-            try defaults()
+            try stage("fresh-config-reload-original-overview") {
+                try freshNavigate("Overview", heading: URL(fileURLWithPath: fixture.projectPath).lastPathComponent, window: window, renderer: renderer)
+                try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
+            }
+            try stage("fresh-config-reload-reading-settled") {
+                try press(renderer, "Read project settings again", renderer: renderer, timeout: 20)
+                _ = try waitElement(renderer.buttons.matching(identifier: "Read project settings again"),
+                                    in: renderer, enabled: true, timeout: 24, failures: Self.guidedWorkspaceFailures)
+                try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
+            }
+            try stage("fresh-config-reload-settings") {
+                try freshNavigate("Project settings", heading: "Set up your project", window: window, renderer: renderer)
+                try defaults()
+            }
             let original = try field(renderer, "Candidate branch")
             try require(original.value as? String == "qa-candidate", "saved branch readback differed")
             let locales = try waitElement(controls(renderer, [.group], label: "Android locales"), in: renderer, timeout: 15)

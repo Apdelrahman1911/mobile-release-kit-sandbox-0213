@@ -1,4 +1,4 @@
-name: Exact signed Desktop ten headings, Overview identity and normal Quit
+name: Exact signed Desktop reviewed configuration commit and independent refresh
 on:
   push:
     branches: [verify/exact-0213-feature-coverage]
@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        case: [fresh-ten-routes]
+        case: [fresh-config-apply]
     env:
       MRK_XCTEST_CASE: ${{ matrix.case }}
       MRK_SOURCE: '40cb526bab5fa275cf1cfa87240af809ec421e7c'
@@ -84,7 +84,7 @@ jobs:
           test -z "${GH_TOKEN:-}"
           file=desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
           overlay=../sandbox/verification/qualification-extra-native-suite.swift
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '1e8b0b7040db070ad239fcc39c695c0327af997f585fa27b9d11ac6df1de88c3' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '24ab0e14d59b95fbe2d90eac8c2717860e92beae99f37dd60480c6011ed77570' ]]
           cp "$overlay" "$file"
           [[ $(git diff --name-only) == "$file" ]]
           git diff --check
