@@ -36,6 +36,7 @@ GROUPS = {
         ("offline", "testQualificationSavedOfflineOriginal", ["T05"]),
         ("idle-recovery", "testQualificationIdleRecoveryOriginal", ["R02", "R05"]),
         ("cli-grant", "testCurrentGuidedWorkspaceAndCli", ["C02", "C03", "C04"]),
+        ("cli-prepare", "testCurrentManualVersionPrepare", ["C14"]),
         ("local-git", "testQualificationOriginalLocalGitRead", ["G01", "G05"]),
         ("git-init", "testQualifiedEmptyLocalRepository", ["G05"]),
         ("git-writes", "testBatchedLocalGitWrites", ["G06"]),
@@ -44,7 +45,6 @@ GROUPS = {
         ("artifact-inspection", "testCurrentArtifactByteInspection", ["T14"]),
         ("saved-release-evidence", "testSyntheticProjectSavedReleaseEvidence", ["T14", "T15"]),
         ("version-recovery", "testBatchedSavedVersionRecovery", ["R01"]),
-        ("cli-prepare", "testCurrentManualVersionPrepare", ["C14"]),
     ],
     "mobile-builds": [
         ("tools", "testQualificationXcodeDiagnostics", ["T01", "T04"]),
@@ -75,7 +75,7 @@ FIXTURES = {
 
 EXTENSION_CASES = {
     "workspace": {"picker", "config-save", "config-rollback", "listing-copy", "initialization"},
-    "local-operations": {"menus", "local-git", "git-init", "git-writes", "git-index-commit", "artifact-inspection", "saved-release-evidence", "cli-prepare"},
+    "local-operations": {"git-writes", "artifact-inspection", "version-recovery"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "vault-discard": {"vault-discard"},
     "isolated-vault": {"vault-records"},
@@ -194,7 +194,7 @@ def execute_case(case, env, xctestrun, work, result_dir, identity):
         elif ident in ("switch-drafts", "new-draft"):
             verify = workspace_fixture(work, env, result, blank=ident == "new-draft")
         album = work / f"{ident}.xcresult"
-        limit = 300
+        limit = 440 if ident == "vault-discard" else 300
         if ident == "ios-archive":
             env.pop("TEST_RUNNER_MRK_NORMAL_UI_CURRENT_ORDINARY")
             env["TEST_RUNNER_MRK_NORMAL_UI_CURRENT_IOS_TOOLS"] = "current-candidate-ios-tools-only-v1"
