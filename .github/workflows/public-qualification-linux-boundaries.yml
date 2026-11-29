@@ -1,0 +1,94 @@
+name: Exact protected source real Git and case-sensitive publication boundaries
+on:
+  push:
+    branches: [verify/exact-0213-feature-coverage]
+    paths: ['.github/workflows/public-qualification-linux-boundaries.yml']
+permissions:
+  contents: read
+jobs:
+  checks:
+    if: >-
+      github.repository_id == '1474053971' && github.actor == 'Apdelrahman1911' &&
+      github.event.repository.private == false && github.event_name == 'push' &&
+      github.ref == 'refs/heads/verify/exact-0213-feature-coverage'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [git, publication, frozen-admission]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: '40cb526bab5fa275cf1cfa87240af809ec421e7c'
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        id: python
+        with:
+          python-version: '3.14.7'
+      - name: Execute exact reviewed source and write bounded outcome
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+          CHECK_LANE: ${{ matrix.lane }}
+          SELECTED_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_KIND" = github-hosted && test "$(id -u)" != 0
+          test "$(git rev-parse HEAD)" = 40cb526bab5fa275cf1cfa87240af809ec421e7c
+          test "$(git rev-parse 'HEAD^{tree}')" = daa61b81d28558607705bcac1cc85196bae3cff3
+          umask 077
+          private=$(mktemp -d "$HOME/mrk-publication-fixture.XXXXXXXX")
+          trap 'rmdir "$private" 2>/dev/null || true' EXIT
+          env -i PATH=/usr/bin:/bin HOME="$private" TMPDIR="$private" \
+            "$SELECTED_PYTHON" -I -B - "$PWD" "$CHECK_LANE" "$GITHUB_SHA" "$RUNNER_TEMP/RESULT.json" <<'PY'
+          import hashlib
+          import io
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import sys
+          import unittest
+
+          root=Path(sys.argv[1]); lane,harness=sys.argv[2:4]; report=Path(sys.argv[4]); notes=io.StringIO()
+          assert re.fullmatch(r'[0-9a-f]{40}',harness) and os.stat(os.environ['TMPDIR']).st_gid==os.getegid()
+          sys.path[:0]=[str(root/name) for name in ('src','tests','tests/unit','tests/desktop','tests/workflow')]
+          cases={
+            'git': ['unit.test_git_repository_init_real','unit.test_git_branches_owned','unit.test_git_switch_owned',
+                    'unit.test_git_rename_owned','unit.test_git_repository_local_owned','unit.test_git_repository_read_owned',
+                    'unit.test_git_repository_fetch','unit.test_git_repository_fast_forward','unit.test_git_repository_upstream',
+                    'unit.test_git_repository_push','unit.test_git_repository_push_new_branch','unit.test_git_remote_failure_clock'],
+            'publication': ['test_github_setup_publication_runtime'],
+            'frozen-admission': [
+              'test_github_release_native_route.GitHubReleaseNativeRouteContracts.test_independent_compiler_contract_and_canonical_three_callers',
+              'test_github_release_native_route.GitHubReleaseNativeRouteContracts.test_workflow_and_prerequisite_source_admission_are_exact_and_bounded'],
+          }
+          loader=unittest.TestLoader(); suite=loader.loadTestsFromNames(cases[lane]); assert not loader.errors
+          assert suite.countTestCases()=={'git':98,'publication':6,'frozen-admission':2}[lane]
+          report.write_text(json.dumps(dict(lane=lane,harnessCommit=harness,admitted=True)))
+          result=unittest.TextTestRunner(stream=notes,verbosity=2).run(suite)
+          text=notes.getvalue(); passed=re.findall(r'(?m)^(test_[a-z0-9_]+) \([a-zA-Z0-9_.]+\) \.\.\. ok$',text)
+          failure_classes={
+            'Nonordinary or oversized DATA file':'recorded-bound-mismatch',
+            'Shell dev profile must preserve complete bounded runtime hashing':'cargo-profile-admission-mismatch',
+            'Private preflight directory custody differs':'fixture-private-custody-mismatch',
+          }
+          fail=[str(case).split(' ',1)[0] for case,_ in result.errors+result.failures]
+          assert all(re.fullmatch(r'test_[a-z0-9_]+',item) for item in fail)
+          record=dict(sourceCommit='40cb526bab5fa275cf1cfa87240af809ec421e7c',
+                      sourceTree='daa61b81d28558607705bcac1cc85196bae3cff3',harnessCommit=harness,lane=lane,
+                      testsRun=result.testsRun,passed=passed,failed=fail,skipped=len(result.skipped),
+                      failureClasses=sorted(label for message,label in failure_classes.items() if message in text),
+                      internalLogSha256=hashlib.sha256(text.encode()).hexdigest(),installedEndToEnd=False)
+          assert len(passed)+len(fail)+len(result.skipped)==result.testsRun
+          report.write_text(json.dumps(record,sort_keys=True,indent=2)+'\n')
+          raise SystemExit(0 if result.wasSuccessful() else 1)
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() }}
+        with:
+          name: exact-linux-boundary-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/RESULT.json
+          if-no-files-found: error
+          retention-days: 30
