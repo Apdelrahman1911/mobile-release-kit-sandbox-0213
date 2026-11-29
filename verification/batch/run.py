@@ -72,8 +72,8 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
-    "workspace": {"picker", "config-save", "config-rollback", "listing-copy", "initialization"},
-    "local-operations": {"git-writes", "artifact-inspection", "version-recovery"},
+    "workspace": {"project-paths", "metadata-title", "listing-copy", "initialization-pins", "initialization"},
+    "local-operations": {"idle-recovery", "cli-prepare", "git-writes", "git-index-commit", "artifact-inspection"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "vault-discard": {"vault-discard"},
     "isolated-vault": {"vault-records"},
@@ -124,6 +124,12 @@ def bounded_trace(content, method, returncode):
         "observedStages": STAGES.findall(content)[:160],
         "controlObservations": CONTROL_STAGES.findall(content)[:64],
         "nativeWaits": CHECKS.findall(content)[:40],
+        "assertionSites": re.findall(
+            r"(?m)^MRK_BATCH_ASSERTION=line=(\d{1,5});check=([A-Za-z0-9-]{1,35})$", content
+        )[:16],
+        "initializationTerminal": re.findall(
+            r"(?m)^MRK_BATCH_INITIALIZATION=(effect|reason)=([a-z_]{1,24})$", content
+        )[:10],
         "launchStages": re.findall(r"(?m)^MRK_NORMAL_PROJECT_LAUNCH_STAGE=([a-z-]{1,24})$", content)[:32],
         "cliVersion": re.findall(
             r"(?m)^MRK_NORMAL_CLI_VERSION=cut=(status|projects|version-edit-prepare|version-edit-status);exit=(\d{1,3});kind=([a-z-]{1,32});phase=([a-z-]{1,12});error=([a-z_]{1,24})$",
