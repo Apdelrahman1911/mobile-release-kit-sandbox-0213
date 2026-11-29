@@ -25,6 +25,7 @@ GROUPS = {
         ("new-draft", "testQualifiedWorkspaceStartDraft", ["W09"]),
         ("metadata-title", "testBatchedAndroidTitleSave", ["M02"]),
         ("listing-copy", "testCurrentListingImageCopy", ["M04"]),
+        ("initialization-pins", "testQualifiedInitializationInvalidPins", ["W10"]),
         ("initialization", "testCurrentReleaseInitialization", ["W10"]),
     ],
     "local-operations": [
@@ -61,14 +62,15 @@ FIXTURES = {
     "local-git": git_fixture,
     "git-writes": git_write_fixture,
     "git-index-commit": git_index_commit_fixture,
+    "initialization-pins": initialization_fixture,
     "initialization": initialization_fixture,
     "artifact-inspection": artifact_fixture,
     "version-recovery": interrupted_version_fixture,
 }
 
 EXTENSION_CASES = {
-    "workspace": {"config-save", "switch-drafts", "new-draft", "metadata-title", "listing-copy", "initialization"},
-    "local-operations": {"cli-prepare", "local-git", "git-writes", "git-index-commit", "artifact-inspection", "saved-release-evidence"},
+    "workspace": {"picker", "config-save", "config-rollback", "listing-copy", "initialization"},
+    "local-operations": {"git-writes", "artifact-inspection", "version-recovery"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "isolated-vault": {"idle-recovery", "vault-records"},
 }
@@ -255,6 +257,18 @@ def main():
                      "-derivedDataPath", str(derived), "-jobs", "2", "-disableAutomaticPackageResolution",
                      "COMPILER_INDEX_STORE_ENABLE=NO", "build-for-testing"], env=env, timeout=240)
         summary["buildReturn"] = build.returncode
+        if build.returncode:
+            diagnostics = build.stdout + "\n" + build.stderr
+            summary["buildDiagnostics"] = [
+                {"line": int(line), "column": int(column), "message": message[:180]}
+                for line, column, message in re.findall(
+                    r"(?m)NormalAppUITests\.swift:(\d+):(\d+): error: ([^\r\n]+)", diagnostics
+                )[:12]
+            ]
+            summary["buildMessages"] = [
+                message[:180] for message in re.findall(r"(?m)^(?:xcodebuild: )?error: ([^\r\n]+)", diagnostics)[:6]
+            ]
+            summary["buildHost"] = run([XCODE, "-version"], env=env, timeout=12).stdout.splitlines()[:2]
         check(build.returncode == 0, "native-test-build-required")
         xctestrun, = (derived / "Build/Products").glob("MRKNormalAppUI_*.xctestrun")
         check(xctestrun.is_file() and not xctestrun.is_symlink(), "native-test-build-custody")

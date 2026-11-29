@@ -240,10 +240,23 @@ def initialization_fixture(work, env, result):
     expected = {path: (prepare_edit_ignore((project / ".gitignore").read_bytes())[0]
                        if index == 1 else plan.desired(index))
                 for index, path in enumerate(plan.paths)}
-    unchanged = {key: value for key, value in tree_inventory(project).items() if key not in expected}
+    before = tree_inventory(project)
+    unchanged = {key: value for key, value in before.items() if key not in expected}
     env["TEST_RUNNER_MRK_CURRENT_INITIALIZATION_PROJECT"] = str(project)
 
     def verify():
+        if result["case"] == "initialization-pins":
+            config = "release/mobile-release.json"
+            parked = project.parent / "original-initialization-config.json"
+            preserved = tree_inventory(project) == {name: facts for name, facts in before.items() if name != config}
+            parked_original = parked.is_file() and not parked.is_symlink() and (
+                parked.stat().st_ino, parked.stat().st_mode, hashlib.sha256(parked.read_bytes()).hexdigest()
+            ) == before[config]
+            result["noInvalidPinMutation"] = preserved and parked_original
+            result["passed"] = result["passed"] and result["noInvalidPinMutation"]
+            owned.cleanup()
+            return
+
         def bytes_at(relative):
             path = project / relative
             if path.is_symlink() or not path.is_file():
