@@ -1,0 +1,242 @@
+name: Exact signed v4.2.2 macOS version disclosure scroll and feature retry
+
+on:
+  push:
+    branches: [verify/exact-0213-feature-coverage]
+    paths: ['.github/workflows/public-signed-v422-wheel-apfs.yml']
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+
+concurrency:
+  group: macos-release-ui-40cb526bab5fa275cf1cfa87240af809ec421e7c-apfs-interruption-v422-readback-wheel-diagnostic-apfs
+  cancel-in-progress: false
+
+jobs:
+  signed-ui:
+    if: >-
+      github.repository == 'Apdelrahman1911/mobile-release-kit-sandbox-0213' &&
+      github.actor == 'Apdelrahman1911' && github.event.repository.private == false &&
+      github.event_name == 'push' && github.ref == 'refs/heads/verify/exact-0213-feature-coverage'
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        suite: [version-storage]
+    env:
+      MRK_UI_SUITE: ${{ matrix.suite }}
+    steps:
+      - name: Admit a fresh hosted Apple Silicon console and the protected source
+        id: admit
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          RELEASE_SOURCE: 40cb526bab5fa275cf1cfa87240af809ec421e7c
+          BUILD_RUN: 46160214009
+          CARRIER_RUN: 46172133517
+          CARRIER_ATTEMPT: 1
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_ARCH" == ARM64 && "$(uname -m)" == arm64 ]]
+          [[ "$(sw_vers -productVersion)" == 26.* && "$(id -u)" != 0 && "$RELEASE_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          for run in "$BUILD_RUN" "$CARRIER_RUN"; do
+            [[ "$run" =~ ^[1-9][0-9]{0,19}$ ]]
+          done
+          [[ "$CARRIER_ATTEMPT" =~ ^[1-9][0-9]{0,5}$ ]]
+          [[ ! -e "/Library/Application Support/MobileReleaseKit" && ! -e "$HOME/Library/Application Support/dev.mobile-release-kit.desktop" ]]
+          source_tree="$(gh api "repos/Apdelrahman1911/mobile-release-kit/git/commits/$RELEASE_SOURCE" --jq .tree.sha)"
+          [[ "$source_tree" == "daa61b81d28558607705bcac1cc85196bae3cff3" ]]
+          printf 'release-tree=%s\n' "$source_tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: 40cb526bab5fa275cf1cfa87240af809ec421e7c
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ui-test-actions/ui-test-actions
+          ref: b26ae05859d24b771ccc52aaaa2c38e434bc3870 # v4.2.2
+          path: ui-action-source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: sandbox-test-source
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: 46172133517
+          github-token: ${{ github.token }}
+          name: macos-release-frozen-40cb526bab5fa275cf1cfa87240af809ec421e7c-46172133517-1
+          path: ${{ runner.temp }}/signed-ui-media
+      - name: Select the synthetic vault and artifact observer and leave product source intact
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "40cb526bab5fa275cf1cfa87240af809ec421e7c"
+          cp sandbox-test-source/verification/v422-wheel-apfs.py desktop/tools/macos_release_ui.py
+          cp sandbox-test-source/verification/approved-git-controls.swift desktop/tools/git-original-controls.swift
+      - name: Bind assets and attestations and install the exact signed DMG
+        env:
+          BUILD_RUN: 46160214009
+          RELEASE_SOURCE: 40cb526bab5fa275cf1cfa87240af809ec421e7c
+          CARRIER_RUN: 46172133517
+          CARRIER_ATTEMPT: 1
+          RELEASE_TREE: ${{ steps.admit.outputs.release-tree }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/mrk-signed-ui.XXXXXXXX")"
+          media="$RUNNER_TEMP/signed-ui-media"
+          printf 'MRK_UI_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          mkdir "$work/evidence"
+          python -I -B desktop/tools/macos_release_media.py verify "$media" \
+            --source "$RELEASE_SOURCE" --tree "$RELEASE_TREE" \
+            --build-run "$BUILD_RUN" --carrier-run "$CARRIER_RUN"
+          jq -e --arg attempt "$CARRIER_ATTEMPT" '.carrierAttempt==$attempt' "$media/RELEASE-MANIFEST.json" > /dev/null
+          for asset in "$media"/*; do
+            gh attestation verify "$asset" --repo "Apdelrahman1911/mobile-release-kit" --source-ref refs/heads/main \
+              --source-digest "$RELEASE_SOURCE" --deny-self-hosted-runners \
+              --signer-workflow "Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-macos-installed.yml"
+          done
+          unset GH_TOKEN
+          if [[ "$MRK_UI_SUITE" == version-storage ]]; then
+            mkdir "$work/fault-volume"
+            hdiutil create -size 64m -fs APFS -volname MRKCapacityFixture "$work/fault.dmg"
+            hdiutil attach "$work/fault.dmg" -nobrowse -owners on -mountpoint "$work/fault-volume"
+          fi
+          python -I -B desktop/tools/macos_release_ui.py install "$media" "$work" --suite "$MRK_UI_SUITE"
+      - name: Launch the signed app before connecting the UI driver
+        run: |
+          set -euo pipefail
+          /usr/sbin/screencapture -x "$MRK_UI_WORK/evidence/before-app-launch.png"
+          date -u '+%Y-%m-%dT%H:%M:%SZ' > "$MRK_UI_WORK/evidence/app-launch-at.txt"
+          /usr/bin/open -a '/Applications/Mobile Release Kit.app'
+          for ((second=0; second<20; second++)); do
+            if /usr/bin/pgrep -fq '[/]MobileReleaseKitPayload\.app/Contents/MacOS/mobile-release-kit-desktop( |$)'; then break; fi
+            sleep 1
+          done
+          /usr/bin/pgrep -fq '[/]MobileReleaseKitPayload\.app/Contents/MacOS/mobile-release-kit-desktop( |$)'
+          /usr/sbin/screencapture -x "$MRK_UI_WORK/evidence/before-ui-driver.png"
+      - name: Start the same-runner observer with a one-time bearer
+        id: observer
+        run: |
+          set -euo pipefail
+          umask 077
+          python -I -B - <<'PY'
+          import hashlib, json, os, secrets
+          from pathlib import Path
+          work = Path(os.environ['MRK_UI_WORK'])
+          token = secrets.token_hex(32)
+          (work / 'token').write_text(token + '\n')
+          previous = sorted(map(str, Path(os.environ['RUNNER_TEMP']).glob('ui-session-*/connection.json')))
+          (work / 'previous-sessions.json').write_text(json.dumps(previous))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('token-digest=' + hashlib.sha256(token.encode('ascii')).hexdigest() + '\n')
+          PY
+          (
+            set +e
+            python -I -B desktop/tools/macos_release_ui.py observe "$RUNNER_TEMP/signed-ui-media" "$MRK_UI_WORK" \
+              --action "$GITHUB_WORKSPACE/ui-action-source" --suite "$MRK_UI_SUITE"
+            printf '%s\n' "$?" > "$MRK_UI_WORK/observer-status"
+          ) > "$MRK_UI_WORK/evidence/observer.log" 2>&1 &
+      - uses: ui-test-actions/ui-test-actions@b26ae05859d24b771ccc52aaaa2c38e434bc3870 # v4.2.2
+        with:
+          target: macos
+          transport: local
+          token-sha256: ${{ steps.observer.outputs.token-digest }}
+          duration-minutes: '15'
+          startup-timeout-seconds: '180'
+      - name: Admit the single fresh driver for the reopened signed app
+        id: reopen
+        if: ${{ !cancelled() && steps.observer.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          request="$MRK_UI_WORK/reopen-token-digest"
+          if [[ -f "$request" ]]; then
+            IFS= read -r digest < "$request"
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            printf 'token-digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: ui-test-actions/ui-test-actions@b26ae05859d24b771ccc52aaaa2c38e434bc3870 # v4.2.2
+        if: ${{ !cancelled() && steps.reopen.outputs.token-digest != '' }}
+        with:
+          target: macos
+          transport: local
+          token-sha256: ${{ steps.reopen.outputs.token-digest }}
+          duration-minutes: '5'
+          startup-timeout-seconds: '180'
+      - name: Require the original UI observer result after recording bounded stages
+        if: ${{ !cancelled() && steps.observer.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          for ((waited=0; waited<10; waited++)); do
+            [[ ! -f "$MRK_UI_WORK/observer-status" ]] || break
+            sleep 1
+          done
+          python -I -B desktop/tools/macos_release_ui.py require "$RUNNER_TEMP/signed-ui-media" "$MRK_UI_WORK" --suite "$MRK_UI_SUITE"
+      - name: Detach the disposable bounded APFS fixture
+        if: ${{ !cancelled() && matrix.suite == 'version-storage' && env.MRK_UI_WORK != '' }}
+        run: |
+          set -euo pipefail
+          [[ "$MRK_UI_WORK" == "$RUNNER_TEMP"/mrk-signed-ui.* ]]
+          volume="$MRK_UI_WORK/fault-volume"
+          if mount | grep -F " on $volume (" > /dev/null; then
+            hdiutil detach "$volume"
+          fi
+      - name: Print derived source-bound facts for the synthetic fixtures
+        if: ${{ !cancelled() && env.MRK_UI_WORK != '' }}
+        run: |
+          set -euo pipefail
+          cd "$MRK_UI_WORK/evidence"
+          test -f RESULT.json && test -f INSTALLED.json && test -f SCENARIO-SUMMARY.json && test -f CLI-CAPABILITIES.json
+          [[ -f macos-focus.json ]] || printf '{}\n' > macos-focus.json
+          jq -ce --slurpfile focus macos-focus.json --slurpfile installed INSTALLED.json --slurpfile summary SCENARIO-SUMMARY.json --slurpfile cli CLI-CAPABILITIES.json '
+             select(.sourceCommit=="40cb526bab5fa275cf1cfa87240af809ec421e7c" and .sourceTree=="daa61b81d28558607705bcac1cc85196bae3cff3")
+             | select(.packageSha256=="811ca929b14d2091d0207affa5f09f068132b9321c3e045ac35d4d92f29c188a" and .removeSha256=="ea457ab394792cd3a4fdc839bcd8bc163d8fcb07875518551764bb44f865c330")
+             | select($installed[0].nativeSignaturesVerified==true and .packageSha256==$installed[0].packageSha256)
+             | {sourceCommit,sourceTree,buildRun,carrierRun,manifestSha256,packageSha256,removeSha256,uiTestActionsRevision,
+                harnessCommit:$summary[0].harnessCommit,suite,focus:$focus[0],
+                observerExit:$summary[0].observerExit,status:($summary[0].scenarios),
+                desktopScrollProbe:(.desktopScrollProbe//{}),
+                checkpoints:(.scenarios // {} | with_entries(.value |= .checkpoint) | with_entries(select(.value | type == "string" and test("^[a-z-]+$")))),
+                failureCode:(.scenarios|map_values(if .status=="Failed" then
+                  ((.reason//"")|split(": ")|if .[0]=="AssertionError" and (.[1]//""|test("^[a-z][a-z0-9-]{0,80}$"))
+                    then .[1] elif (.[0]|test("^[A-Za-z]+Error$")) then .[0] else "observer-error" end) else null end)),
+                compiledCli:($cli[0] | {scope, runtimeChecked, supportsDirectMutationCommands,
+                    commandGroups:([.commands, (.[]|objects|.commands?|select(type=="array"))]|length),
+                    uniqueCommands:([.foregroundHistory.command, .commands,
+                      (.[]|objects|.commands?|select(type=="array"))] | flatten |
+                      map(if type=="object" then .command else . end) | unique | length)}),
+                vaultFacts:(.vaultLifecycle//{}),
+                versionFacts:(.versionFault//{}|del(.reopenedExactCandidateNewPid,.killedExactPidBeforeSubmit)),
+                gitIndexFacts:(.gitIndex//{}),
+                gitInitializationFacts:(.gitInitialize//{}),
+                gitInputFacts:(.gitInputRefusals//{}),
+                installationFacts:(.installationAudit//{}),
+                artifactFacts:(.artifactInspection//{})}
+          ' RESULT.json | tee DERIVED-RESULT.json
+      - name: Retain source-bound synthetic outcome only
+        if: ${{ !cancelled() && env.MRK_UI_WORK != '' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: exact-native-ui-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_UI_WORK }}/evidence/SCENARIO-SUMMARY.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Retain verified source-bound derived facts
+        if: ${{ !cancelled() && env.MRK_UI_WORK != '' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: exact-native-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_UI_WORK }}/evidence/DERIVED-RESULT.json
+          if-no-files-found: error
+          retention-days: 30
