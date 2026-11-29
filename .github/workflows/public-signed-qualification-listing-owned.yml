@@ -1,4 +1,4 @@
-name: Exact signed Desktop listing copy with original catalogue labels
+name: Exact signed Desktop native listing cancel settlement and reviewed byte copy
 on:
   push:
     branches: [verify/exact-0213-feature-coverage]
@@ -84,7 +84,7 @@ jobs:
           test -z "${GH_TOKEN:-}"
           file=desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
           overlay=../sandbox/verification/qualification-listing-owned.swift
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == 'a7e1db205c40a5d11d51936bee3258727aeae1f0981792e16d4157b208ad4ea8' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '30e599866c408ab36bab4c4659919f4732a5e062a6c9e1d640fd2f91909727ad' ]]
           cp "$overlay" "$file"
           [[ $(git diff --name-only) == "$file" ]]
           git diff --check

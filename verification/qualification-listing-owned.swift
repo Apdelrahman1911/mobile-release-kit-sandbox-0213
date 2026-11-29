@@ -7152,16 +7152,6 @@ final class NormalAppUITests: XCTestCase {
         }
     }
 
-    @MainActor private func waitForOriginalListingObservation(_ scope: XCUIElement, contains label: String,
-                                                               timeout: TimeInterval) throws {
-        let query = scope.staticTexts.matching(NSPredicate(
-            format: "label CONTAINS %@ OR value CONTAINS %@ OR title CONTAINS %@", label, label, label))
-        try require(query.element(boundBy: 0).waitForExistence(timeout: try remaining(timeout)),
-                    "original listing readback did not return")
-        let count = query.count
-        try require((1...2).contains(count), "original listing readback is ambiguous")
-    }
-
     @MainActor func testCurrentListingImageCopy() throws {
         continueAfterFailure = false
         executionTimeAllowance = 300
@@ -7224,8 +7214,11 @@ final class NormalAppUITests: XCTestCase {
             let picker = try nativeSheet(window, title: sheetTitle)
             try click(picker.buttons.matching(identifier: "Cancel"), "the original image Cancel was unavailable")
             try waitGone(picker)
-            try waitForOriginalListingObservation(renderer, contains: "selection cancelled", timeout: 40)
             try require(!FileManager.default.fileExists(atPath: destination.path), "picker cancellation wrote its destination")
+            _ = try waitElement(panel.buttons.matching(identifier: "Choose image files…"),
+                                in: panel, enabled: true, timeout: 36, failures: Self.imageFailures)
+            try require(!FileManager.default.fileExists(atPath: destination.path),
+                        "a newly enabled chooser followed by a destination write was not a cancelled selection")
         }
         try stage("current-listing-reviewed-copy") {
             try press(panel, "Choose image files…", renderer: renderer, failures: Self.imageFailures, timeout: 24)
@@ -7243,7 +7236,7 @@ final class NormalAppUITests: XCTestCase {
             try reveal(checkbox, in: renderer)
             checkbox.click()
             try press(consent, "Confirm local image copy", renderer: renderer, failures: Self.imageFailures)
-            try waitForOriginalListingObservation(review, contains: "Reviewed public images copied locally", timeout: 48)
+            try freshExactHeading("Reviewed public images copied locally", in: review)
             try require(try Data(contentsOf: destination) == Data(contentsOf: source), "copied bytes differ from their original")
         }
         try stage("current-listing-normal-quit") {

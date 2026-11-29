@@ -6959,7 +6959,8 @@ final class NormalAppUITests: XCTestCase {
         }
         if named(renderer, "Local Git changes").count == 0 {
             let tasks = try waitElement(named(renderer, "GitHub tasks"), in: renderer)
-            let tab = try waitElement(controls(tasks, [.radioButton, .button], label: "Connect"), in: tasks, enabled: true)
+            let tab = try waitElement(controls(tasks, [.tab, .radioButton, .button], label: "Connect"), in: tasks, enabled: true)
+            try reveal(tab, in: renderer)
             tab.click()
         }
         let changes = try waitElement(named(renderer, "Local Git changes"), in: renderer, timeout: 22)
@@ -6977,7 +6978,7 @@ final class NormalAppUITests: XCTestCase {
                 try expand(changes, prefix: "Local branches", renderer: renderer)
             }
             try press(changes, "Read local branches", renderer: renderer, timeout: 20)
-            try freshExactHeading("main", in: changes)
+            try freshExactHeading("main", in: changes, confirming: "Local references only; no fetch or online account check.")
             try freshExactHeading(originalHead, in: changes)
         }
         try stage("git-read-exact-working-patch") {

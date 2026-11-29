@@ -1,4 +1,4 @@
-name: Exact signed Desktop original Git refs working diff and untracked refusal
+name: Exact signed Desktop Git connection tab and original local readback
 on:
   push:
     branches: [verify/exact-0213-feature-coverage]
@@ -84,7 +84,7 @@ jobs:
           test -z "${GH_TOKEN:-}"
           file=desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
           overlay=../sandbox/verification/qualification-git-readonly.swift
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == 'ca9d19d883024752aa99af7a9902b2a56bbc7391ebab0bf5ecc129142ead9130' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '143ec66f4fea338b9238fa06fa07647503872603e2f51aabbe978d0725526e64' ]]
           cp "$overlay" "$file"
           [[ $(git diff --name-only) == "$file" ]]
           git diff --check
