@@ -124,7 +124,10 @@ def listing_fixture(work, env, result):
         result['originalSourceBytesPreserved'] = (hashlib.sha256(source.read_bytes()).hexdigest() == source_hash
                                                  and invalid.read_bytes() == invalid_bytes)
         result['copyByteIdentical'] = set(after) == set(before) | {target} and after.get(target) == source_hash
-        if result['passed']:
+        if result['case'] == 'listing-invalid':
+            result['passed'] = result['passed'] and after == before and result['originalGitIndexPreserved'] \
+                and result['originalSourceBytesPreserved']
+        elif result['passed']:
             result['passed'] = all(result[key] for key in ('originalProjectFilesPreserved', 'originalGitIndexPreserved',
                                                             'originalSourceBytesPreserved', 'copyByteIdentical'))
         owned_fixture.cleanup()

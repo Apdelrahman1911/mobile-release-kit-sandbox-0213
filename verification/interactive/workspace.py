@@ -195,6 +195,40 @@ def initialize(ui, work, source, result, finish):
     ui.image("initialization-customized-refusal")
 
 
+def configure_listing(ui, project):
+    pick_project(ui, project)
+    ui.page("Store listing")
+    menu(ui, "Listing platform", "Android / Google Play")
+    menu(ui, "Listing language / locale", "fr-FR")
+    menu(ui, "Image slot / Apple device size", "Phone screenshots")
+
+
+def listing_invalid(ui, work, result, finish):
+    settings = {}
+    verify = listing_fixture(work, settings, result)
+    finish.append((result, verify))
+    project = Path(settings["TEST_RUNNER_MRK_CURRENT_LISTING_PROJECT"])
+    invalid = project.parent / "listing-source/invalid.png"
+    configure_listing(ui, project)
+    before = tree_inventory(project)
+    pick_image(ui, invalid)
+    try:
+        ui.observe_label("image.format", contains=True, timeout=15)
+    except AssertionError:
+        # Observe the same selection once through the ordinary original-status
+        # control. Never resubmit the picker or an Apply to force an outcome.
+        ui.click("Observe original status", category="button")
+        ui.reveal("image.format", contains=True)
+    need(tree_inventory(project) == before, "invalid-image-changed-project")
+    result["invalidImageRefusedWithoutMutation"] = True
+    ui.image("listing-invalid-image-refusal")
+    ui.click("Cancel / close original review", category="button")
+    ui.reveal("Choose image files…", category="button", enabled=True, actionable=True)
+    need(tree_inventory(project) == before, "closing-invalid-image-review-changed-project")
+    result["invalidReviewClosedAndPickerReusable"] = True
+    result["passed"] = True
+
+
 def listing(ui, work, result, finish):
     settings = {}
     verify = listing_fixture(work, settings, result)
@@ -202,11 +236,7 @@ def listing(ui, work, result, finish):
     project = Path(settings["TEST_RUNNER_MRK_CURRENT_LISTING_PROJECT"])
     destination = project / settings["TEST_RUNNER_MRK_CURRENT_LISTING_TARGET"]
     original = project.parent / "listing-source/لقطة.png"
-    pick_project(ui, project)
-    ui.page("Store listing")
-    menu(ui, "Listing platform", "Android / Google Play")
-    menu(ui, "Listing language / locale", "fr-FR")
-    menu(ui, "Image slot / Apple device size", "Phone screenshots")
+    configure_listing(ui, project)
     pick_image(ui)
     need(not destination.exists(), "cancel-wrote-listing-image")
     result["pickerCancelledWithoutCopy"] = True
@@ -385,6 +415,8 @@ def main(work, action, mode):
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
         elif mode == "listing":
             record("listing-copy", lambda result: listing(ui, work, result, finish))
+        elif mode == "listing-invalid":
+            record("listing-invalid", lambda result: listing_invalid(ui, work, result, finish))
         else:
             record("listing-copy", lambda result: listing(ui, work, result, finish))
             if not receipt["cases"]["listing-copy"]["passed"]:
@@ -409,7 +441,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = 1 if mode in {"git", "listing"} else 3
+    wanted = 1 if mode in {"git", "listing", "listing-invalid"} else 3
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
