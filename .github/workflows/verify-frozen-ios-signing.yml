@@ -5,7 +5,7 @@ on:
     inputs:
       lane:
         type: choice
-        options: [all, installed-only]
+        options: [all, installed-only, github-only]
         default: all
 
 permissions:
@@ -27,7 +27,7 @@ env:
 jobs:
   signed-archive:
     if: >-
-      inputs.lane != 'installed-only' && github.event_name == 'workflow_dispatch' && github.repository_id == '1474053971' &&
+      inputs.lane == 'all' && github.event_name == 'workflow_dispatch' && github.repository_id == '1474053971' &&
       github.event.repository.private == false && github.ref == 'refs/heads/main' &&
       github.actor_id == '104788132' && github.triggering_actor == 'Apdelrahman1911' &&
       github.sha == github.workflow_sha
@@ -171,13 +171,13 @@ jobs:
       github.event.repository.private == false && github.ref == 'refs/heads/main' &&
       github.actor_id == '104788132' && github.triggering_actor == 'Apdelrahman1911' &&
       github.sha == github.workflow_sha
-    name: Apple installed-app qualification (${{ matrix.scenario }})
+    name: Protected installed-app qualification (${{ matrix.scenario }})
     runs-on: macos-26
     timeout-minutes: 42
     strategy:
       fail-fast: false
       matrix:
-        scenario: [bundle-read, signed-ios]
+        scenario: ${{ fromJSON(inputs.lane == 'github-only' && '["github-read"]' || '["bundle-read","signed-ios"]') }}
     environment: mobile-candidate
     permissions:
       actions: read
@@ -238,7 +238,7 @@ jobs:
           python3 -I -B desktop/tools/macos_release_ui.py install "$RUNNER_TEMP/asc-exact-media" "$work" --suite workspace
           jq -e --arg source "$TOOLING_SHA" --arg package "$INSTALL_SHA"             '.sourceCommit == $source and .packageSha256 == $package and .nativeSignaturesVerified == true'             "$work/evidence/INSTALLED.json" > /dev/null
           patch="$GITHUB_WORKSPACE/ios/AppleStoreJourneys.patch"
-          [[ $(shasum -a 256 "$patch" | cut -f1 -d' ') == 2580349b12385e29a5171ab2709d5b5d162772e8e0f7da6511c73f321c7744b5 ]]
+          [[ $(shasum -a 256 "$patch" | cut -f1 -d' ') == 2447dd2bd6b9449ed7f2dc84ba687eb306d6af50a974e0b649668eb859a6ba26 ]]
           git apply --check "$patch"
           git apply "$patch"
           [[ $(git diff --name-only) == desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift ]]
@@ -445,5 +445,66 @@ jobs:
         with:
           name: exact-frozen-ios-installed-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.MRK_ASC_WORK }}/evidence/IOS-INSTALLED.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Reuse the protected PAT for the fixed read-only Desktop connection
+        if: matrix.scenario == 'github-read'
+        env:
+          SANDBOX_PAT: ${{ secrets.PAT_GITHUB_TOKEN }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          ulimit -c 0
+          [[ "$MRK_ASC_WORK" =~ ^/Users/runner/work/_temp/mrk-asc-ui[.][A-Za-z0-9]{8}$ ]]
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && $(git -C tooling rev-parse HEAD) == "$TOOLING_SHA" ]]
+          scratch=$(/usr/bin/mktemp -d /private/tmp/mrk-normal-project-XXXXXXXX)
+          trap '/bin/rm -f "$scratch/token"; /bin/rmdir "$scratch"' EXIT
+          export PAT_FILE="$scratch/token"
+          python3 -I -B - <<'PYTHON'
+          from pathlib import Path
+          import os
+          import re
+
+          token = os.environ.pop("SANDBOX_PAT", "")
+          if not re.fullmatch(r"(?:github_pat_|ghp_)[A-Za-z0-9_]{16,300}", token):
+              raise SystemExit("Protected sandbox token was refused")
+          with Path(os.environ["PAT_FILE"]).open("xb") as stream:
+              stream.write(token.encode("ascii"))
+          PYTHON
+          unset SANDBOX_PAT
+          shopt -s nullglob
+          files=("$MRK_ASC_WORK"/DerivedData/Build/Products/MRKNormalAppUI_*.xctestrun)
+          [[ ${#files[@]} == 1 && -f "${files[0]}" && ! -L "${files[0]}" ]]
+          result=0
+          trace="$MRK_ASC_WORK/github-private-xctest.log"
+          /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/Users/runner USER=runner LOGNAME=runner             "TMPDIR=$MRK_ASC_WORK/xc-tmp/" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 TZ=UTC             DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer             TEST_RUNNER_MRK_NORMAL_UI_HOSTED_JOB=github-hosted-macos26-arm64             "TEST_RUNNER_MRK_NORMAL_UI_APPLICATION_SOURCE=$TOOLING_SHA"             "TEST_RUNNER_MRK_NORMAL_UI_HARNESS_SOURCE=$GITHUB_SHA"             TEST_RUNNER_MRK_NORMAL_UI_CURRENT_ORDINARY=current-candidate-ordinary-only-v1             "TEST_RUNNER_MRK_GITHUB_TOKEN_FILE=$PAT_FILE"             /usr/bin/xcodebuild test-without-building -xctestrun "${files[0]}"             -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO             -test-timeouts-enabled YES -default-test-execution-time-allowance 300             -maximum-test-execution-time-allowance 300 -resultBundlePath "$MRK_ASC_WORK/github-private.xcresult"             -only-testing:MRKNormalAppUITests/NormalAppUITests/testTargetedGitHubRead > "$trace" 2>&1 || result=$?
+          /bin/rm -f "$PAT_FILE"
+          python3 -I -B - "$trace" "$result" <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import sys
+
+          trace = Path(sys.argv[1]).read_text(errors="replace")
+          status = int(sys.argv[2])
+          case = "testTargetedGitHubRead"
+          work = Path(os.environ["MRK_ASC_WORK"])
+          receipt = json.loads((work / "evidence/INSTALLED.json").read_bytes())
+          stages = re.findall(r"(?m)^MRK_NORMAL_PROJECT_STAGE=(github-[a-z-]{3,50});result=(started|passed|failed);epochMillis=[0-9]{10,16}", trace)
+          sites = sorted(set(int(n) for n in re.findall(r"NormalAppUITests\.swift:([0-9]{2,5}):\s+(?:error|failed)", trace)))[:12]
+          passed = status == 0 and bool(re.search(r"(?m)^Test Case .+" + case + r"\]' passed ", trace))
+          receipt.update(testPassed=passed, xctestReturn=status, stageTrace=stages, failureLines=sites)
+          path = work / "evidence/GITHUB-INSTALLED.json"
+          path.write_text(json.dumps(receipt, sort_keys=True) + "\n")
+          print(path.read_text(), end="")
+          raise SystemExit(0 if passed else 1)
+          PYTHON
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() && env.MRK_ASC_WORK != '' && matrix.scenario == 'github-read' }}
+        with:
+          name: exact-frozen-github-installed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_ASC_WORK }}/evidence/GITHUB-INSTALLED.json
           if-no-files-found: warn
           retention-days: 14

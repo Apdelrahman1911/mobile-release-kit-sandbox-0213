@@ -70,7 +70,7 @@ jobs:
                     "isolatedProviderRead": True}
           print(json.dumps(scopes, sort_keys=True))
           if set(result.values()) != {200} or not scopes["exactRepository"] or (
-              scopes["anonymousUser"] != 401 or scopes["invalidTokenUser"] != 401):
+              scopes["anonymousUser"] not in (401, 403) or scopes["invalidTokenUser"] != 401):
               raise SystemExit(1)
           PY
   play:

@@ -50,7 +50,7 @@
          // XCTest's predicate waiter can report timeout even when the original
          // window has one matching sheet. Observe that sheet directly and
          // check the same deadline again after the original AX calls return.
-@@ -6484,6 +6484,295 @@
+@@ -6484,6 +6484,379 @@
          }
      }
  
@@ -343,10 +343,94 @@
 +        }
 +    }
 +
++    @MainActor func testTargetedGitHubRead() throws {
++        continueAfterFailure = false
++        executionTimeAllowance = 300
++        try beginCase(seconds: 300)
++        let account = "Apdelrahman1911"
++        let repository = account + "/mobile-release-kit-sandbox-0213"
++        guard let path = ProcessInfo.processInfo.environment["MRK_GITHUB_TOKEN_FILE"],
++              path.range(of: #"^/private/tmp/mrk-normal-project-[A-Za-z0-9]{8}/token$"#,
++                         options: .regularExpression) != nil else {
++            throw Refusal.condition("protected sandbox GitHub input was unavailable")
++        }
++        let token = try String(contentsOfFile: path, encoding: .utf8)
++        try require(token.utf8.count >= 20 && token.utf8.count <= 4096 &&
++                    token.unicodeScalars.allSatisfy { $0.isASCII && !CharacterSet.whitespacesAndNewlines.contains($0) },
++                    "protected sandbox GitHub input was refused")
++        let (app, window, renderer) = try launchForJourney(
++            profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true)
++        let fixture = LocalFixture()
++        ownedFixture = fixture
++        try fixture.prepare(.projectEdits)
++        try stage("github-original-fixture") {
++            let picker = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true)
++            picker.click()
++            let sheet = try waitForGuidedProjectPicker(window, timeout: 22)
++            try goToFolder(sheet, path: fixture.projectPath)
++            try nativeOpen(sheet)
++            let heading = renderer.staticTexts.matching(NSPredicate(
++                format: "label == %@ OR title == %@ OR value == %@", "project", "project", "project"))
++            try require(heading.firstMatch.waitForExistence(timeout: try remaining(28)),
++                        "original disposable project did not open")
++            try checkOriginalOwners()
++            try fixture.assertUnchanged()
++        }
++
++        let navigation = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
++        try press(navigation, "GitHub", renderer: renderer, timeout: 22)
++        let tabs = try waitElement(named(renderer, "GitHub tasks"), in: renderer)
++        let tab = try waitElement(controls(tabs, [.tab, .radioButton, .button], label: "Connect"),
++                                  in: tabs, enabled: true, timeout: 22)
++        try reveal(tab, in: renderer)
++        tab.click()
++        let panel = try waitElement(named(renderer, "GitHub connection and observations"), in: renderer)
++
++        func contains(_ value: String) -> XCUIElementQuery {
++            panel.staticTexts.matching(NSPredicate(
++                format: "label CONTAINS %@ OR title CONTAINS %@ OR value CONTAINS %@", value, value, value))
++        }
++
++        try stage("github-exact-read-only-connection") {
++            let repositoryField = try waitElement(controls(panel, [.textField], label: "Your app’s GitHub repository",
++                                                           prefix: true), in: panel, enabled: true, timeout: 22)
++            try replace(repositoryField, with: repository, renderer: renderer)
++            try require(repositoryField.value as? String == repository, "sandbox repository did not read back")
++            try expand(panel, prefix: "Advanced: use a personal access token", renderer: renderer)
++            let tokenField = try waitElement(panel.secureTextFields, in: panel, enabled: true, timeout: 30)
++            try reveal(tokenField, in: renderer)
++            try checkOriginalOwners()
++            tokenField.click()
++            tokenField.typeText(token)
++            try press(panel, "Connect for read-only observations", renderer: renderer, timeout: 22)
++            let connection = contains("Connected for read-only checks")
++            try require(connection.firstMatch.waitForExistence(timeout: try remaining(60)),
++                        "the original GitHub session did not return its authenticated read")
++            try require(contains(account).firstMatch.exists && contains(repository).firstMatch.exists,
++                        "the authenticated account or repository differed")
++            try fixture.assertUnchanged()
++        }
++
++        try stage("github-original-session-disconnect") {
++            try press(panel, "Disconnect original connection", renderer: renderer, timeout: 24)
++            let disconnect = panel.buttons.matching(identifier: "Disconnect original connection")
++            let retired = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
++                disconnect.count == 1 && !disconnect.firstMatch.isEnabled
++            }, object: panel)
++            try require(XCTWaiter.wait(for: [retired], timeout: try remaining(35)) == .completed,
++                        "the original read-only session did not retire")
++            try fixture.assertUnchanged()
++            let sheet = try quitSheet(app, window)
++            try click(sheet.buttons.matching(identifier: "Quit"), "the original Quit was unavailable")
++            try completeNormalQuit(app)
++            try acceptFinalScenario()
++        }
++    }
++
      @MainActor func testCurrentGuidedWorkspaceAndCli() throws {
          projectRequireDiagnosticMethod = .guidedWorkspace
          defer { projectRequireDiagnosticMethod = nil }
-@@ -8809,7 +9098,7 @@
+@@ -8809,7 +9182,7 @@
          defer { packagedRequireDiagnosticActive = false }
          continueAfterFailure = false
          executionTimeAllowance = 900
