@@ -6818,13 +6818,23 @@ final class NormalAppUITests: XCTestCase {
             }
             try stage("fresh-config-reload-settings") {
                 try freshNavigate("Project settings", heading: "Set up your project", window: window, renderer: renderer)
-                try defaults()
             }
-            let original = try field(renderer, "Candidate branch")
-            try require(original.value as? String == "qa-candidate", "saved branch readback differed")
-            let locales = try waitElement(controls(renderer, [.group], label: "Android locales"), in: renderer, timeout: 15)
-            let locale = try field(locales, "Android locales, entry 2")
-            try require(locale.value as? String == "fr-FR", "saved locale readback differed")
+            let searches = renderer.descendants(matching: .any).matching(NSPredicate(
+                format: "elementType == %d OR elementType == %d", XCUIElement.ElementType.searchField.rawValue,
+                XCUIElement.ElementType.textField.rawValue)).matching(NSPredicate(
+                    format: "placeholderValue == %@ OR label == %@", "Find any setting…", "Search all configuration fields"))
+            let search = try waitElement(searches, in: renderer, enabled: true, timeout: 24)
+            try stage("fresh-config-reload-branch") {
+                try replace(search, with: "Candidate branch", renderer: renderer)
+                let original = try field(renderer, "Candidate branch")
+                try require(original.value as? String == "qa-candidate", "saved branch readback differed")
+            }
+            try stage("fresh-config-reload-locale") {
+                try replace(search, with: "Android locales", renderer: renderer)
+                let locales = try waitElement(controls(renderer, [.group], label: "Android locales"), in: renderer, timeout: 20)
+                let locale = try field(locales, "Android locales, entry 2")
+                try require(locale.value as? String == "fr-FR", "saved locale readback differed")
+            }
             try fixture.assertUnchanged()
         }
         try qualificationShellQuit(app, window)
