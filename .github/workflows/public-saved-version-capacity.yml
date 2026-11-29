@@ -1,0 +1,45 @@
+name: Saved-version capacity regression
+on:
+  push:
+    branches: [verify/batched-0213-feature-coverage]
+    paths: ['.github/workflows/public-saved-version-capacity.yml', 'verification/batch/VersionPlanCapacity.patch']
+permissions:
+  contents: read
+jobs:
+  saved-version-capacity:
+    if: >-
+      github.repository_id == '1474053971' && github.actor == 'Apdelrahman1911' &&
+      github.event.repository.private == false && github.event_name == 'push' &&
+      github.ref == 'refs/heads/verify/batched-0213-feature-coverage'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: sandbox
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.14.7'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: c1c5af9ace667778812136dd8f2fe0bb3324469f
+          path: product
+          persist-credentials: false
+      - name: Verify exact overlay and saved-text, initialization and workflow paths
+        working-directory: product
+        run: |
+          set -euo pipefail
+          patch="$GITHUB_WORKSPACE/sandbox/verification/batch/VersionPlanCapacity.patch"
+          [[ $(git rev-parse HEAD) == c1c5af9ace667778812136dd8f2fe0bb3324469f ]]
+          [[ $(git rev-parse 'HEAD^{tree}') == abc9e6a2a0c2b9fa4e66d0e03ccb88558df43105 ]]
+          printf '%s  %s\n' 59ecf87f68a97d12050a7889259c38756544e757a8e3a9d12a5e2aed83100a01 "$patch" | sha256sum --check
+          git apply --check --whitespace=error-all "$patch"
+          git apply "$patch"
+          [[ $(git diff --name-only | paste -sd ' ' -) == 'src/mobile_release/init_transaction.py tests/desktop/test_saved_text_recovery.py' ]]
+          export PYTHONPATH=src:tests:tests/unit:tests/desktop
+          python3 -B -m unittest -v desktop.test_saved_text_recovery unit.test_init_transaction \
+            desktop.test_release_version_edit desktop.test_metadata_text_edit desktop.test_github_workflow_recovery \
+            desktop.test_project_initialization unit.test_reserved_version_edit
