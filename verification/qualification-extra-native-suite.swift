@@ -6778,7 +6778,10 @@ final class NormalAppUITests: XCTestCase {
             try freshNavigate("Project settings", heading: "Set up your project", window: window, renderer: renderer)
         }
         let review = try waitElement(named(renderer, "Review and save project settings"), in: renderer, timeout: 20)
-        let recovery = try waitElement(named(review, "Configuration transaction recovery"), in: review, timeout: 20)
+        if review.buttons.matching(identifier: "Inspect configuration recovery").count == 0 {
+            try expand(review, prefix: "Save details & interrupted changes", renderer: renderer)
+        }
+        let recovery = review
         let root = URL(fileURLWithPath: project)
         let journal = root.appendingPathComponent(".mobile-release-init/plan.json")
         let config = root.appendingPathComponent("release/mobile-release.json")

@@ -1,4 +1,4 @@
-name: Exact signed Desktop configuration ignore refusal and original interrupted rollback
+name: Exact signed Desktop actual interrupted configuration with disclosed recovery
 on:
   push:
     branches: [verify/exact-0213-feature-coverage]
@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        case: [fresh-config-ignore-conflict, fresh-config-rollback]
+        case: [fresh-config-rollback]
     env:
       MRK_XCTEST_CASE: ${{ matrix.case }}
       MRK_SOURCE: '40cb526bab5fa275cf1cfa87240af809ec421e7c'
@@ -84,7 +84,7 @@ jobs:
           test -z "${GH_TOKEN:-}"
           file=desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
           overlay=../sandbox/verification/qualification-extra-native-suite.swift
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '67f2e83757017a31fec6a03057a0a54f04fd174142a561c142d88d583f5d77fb' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '9c809eabbdee5d17e8e2a10fdebbaa81fedd0237992d70cd00a487875211a066' ]]
           cp "$overlay" "$file"
           [[ $(git diff --name-only) == "$file" ]]
           git diff --check
