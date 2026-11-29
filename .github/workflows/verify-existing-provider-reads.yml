@@ -1,0 +1,115 @@
+name: Protected existing GitHub and Play reads
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: existing-provider-readback
+  cancel-in-progress: false
+jobs:
+  github:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1474053971' &&
+      github.ref == 'refs/heads/main' && github.sha == github.workflow_sha &&
+      github.actor_id == '104788132' && github.triggering_actor == 'Apdelrahman1911'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: mobile-candidate
+    steps:
+      - name: Check the existing token against fixed sandbox routes
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+          SANDBOX_PAT: ${{ secrets.PAT_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_KIND" == github-hosted
+          python3 -I -B - <<'PY'
+          from http.client import HTTPSConnection
+          import json
+          import os
+
+          token = os.environ.pop("SANDBOX_PAT", "")
+          if not token:
+              raise SystemExit("Protected PAT missing")
+          repo = "/repos/Apdelrahman1911/mobile-release-kit-sandbox-0213"
+          paths = {
+              "user": "/user",
+              "repository": repo,
+              "contents": repo + "/contents/ios/release/mobile-release.json?ref=main",
+              "actions": repo + "/actions/runs?per_page=1",
+              "pullRequests": repo + "/pulls?state=open&per_page=1",
+          }
+
+          def read(path, authorization=None, inspect=False):
+              conn = HTTPSConnection("api.github.com", timeout=15)
+              headers = {"Accept": "application/vnd.github+json", "User-Agent": "MRK protected sandbox read validation",
+                         "X-GitHub-Api-Version": "2022-11-28"}
+              if authorization is not None:
+                  headers["Authorization"] = "Bearer " + authorization
+              try:
+                  conn.request("GET", path, headers=headers)
+                  reply = conn.getresponse()
+                  if not inspect or reply.status != 200:
+                      return reply.status, None
+                  payload = reply.read(32769)
+                  if len(payload) > 32768:
+                      raise SystemExit("Oversized GitHub identity response")
+                  return reply.status, json.loads(payload)
+              finally:
+                  conn.close()
+
+          status, account = read(paths["user"], token, inspect=True)
+          repo_status, observed = read(paths["repository"], token, inspect=True)
+          result = {"user": status, "repository": repo_status}
+          result.update({key: read(paths[key], token)[0] for key in ("contents", "actions", "pullRequests")})
+          scopes = {"reads": result, "anonymousUser": read(paths["user"])[0],
+                    "invalidTokenUser": read(paths["user"], "invalid-sandbox-validation-token")[0],
+                    "ownerAccount": bool(account and account.get("login") == "Apdelrahman1911"),
+                    "kind": "classic" if token.startswith("ghp_") else
+                            "fine-grained" if token.startswith("github_pat_") else "other",
+                    "exactRepository": bool(observed and observed.get("id") == 1474053971),
+                    "isolatedProviderRead": True}
+          print(json.dumps(scopes, sort_keys=True))
+          if set(result.values()) != {200} or not scopes["exactRepository"] or (
+              scopes["anonymousUser"] != 401 or scopes["invalidTokenUser"] != 401):
+              raise SystemExit(1)
+          PY
+  play:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1474053971' &&
+      github.ref == 'refs/heads/main' && github.sha == github.workflow_sha &&
+      github.actor_id == '104788132' && github.triggering_actor == 'Apdelrahman1911'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: mobile-candidate
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check exact hosted identity binding
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+          PROVIDER: ${{ vars.MOBILE_RELEASE_GOOGLE_WIF_PROVIDER }}
+          ACCOUNT: ${{ vars.MOBILE_RELEASE_GOOGLE_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_KIND" == github-hosted
+          test "$PROVIDER" = projects/123465763/locations/global/workloadIdentityPools/mrk-github-sandbox/providers/github-actions
+          test "$ACCOUNT" = mrk-play-sandbox@noble-vortex-430322-u9.iam.gserviceaccount.com
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        id: auth
+        with:
+          workload_identity_provider: ${{ vars.MOBILE_RELEASE_GOOGLE_WIF_PROVIDER }}
+          service_account: ${{ vars.MOBILE_RELEASE_GOOGLE_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_lifetime: 300s
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Read approved sandbox tracks and discard the uncommitted edit
+        env:
+          PLAY_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: python3 -I -B play-readback.py
