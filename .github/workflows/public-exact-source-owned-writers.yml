@@ -1,0 +1,76 @@
+name: Exact 0.2.13 source Git initialization and interrupted writers
+
+on:
+  push:
+    branches: [verify/exact-0213-feature-coverage]
+    paths: ['.github/workflows/public-exact-source-owned-writers.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  original-fixtures:
+    if: >-
+      github.repository == 'Apdelrahman1911/mobile-release-kit-sandbox-0213' &&
+      github.actor == 'Apdelrahman1911' && github.event.repository.private == false &&
+      github.event_name == 'push' && github.ref == 'refs/heads/verify/exact-0213-feature-coverage'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RELEASE_SOURCE: 40cb526bab5fa275cf1cfa87240af809ec421e7c
+      RELEASE_TREE: daa61b81d28558607705bcac1cc85196bae3cff3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: 40cb526bab5fa275cf1cfa87240af809ec421e7c
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - name: Execute the two independent exact-source groups
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $(id -u) != 0 && $(git rev-parse HEAD) == "$RELEASE_SOURCE" ]]
+          [[ $(git rev-parse 'HEAD^{tree}') == "$RELEASE_TREE" && -z $(git status --porcelain) ]]
+          work="$(mktemp -d "$RUNNER_TEMP/exact-writer-fixtures.XXXXXXXX")"
+          mkdir -m 700 "$work/output" "$work/git" "$work/writers"
+          printf 'MRK_WRITER_OUTPUT=%s\n' "$work/output" >> "$GITHUB_ENV"
+          python_path="$(command -v python)"
+          paths="$GITHUB_WORKSPACE/src:$GITHUB_WORKSPACE:$GITHUB_WORKSPACE/tests/desktop:$GITHUB_WORKSPACE/tests/unit"
+          fixture() {
+            group="$1"
+            shift
+            env -i PATH=/usr/bin:/bin TMPDIR="$work/$group" PYTHONPATH="$paths" PYTHONNOUSERSITE=1 +              "$python_path" -B -m unittest -v "$@" > "$work/output/$group.log" 2>&1
+          }
+          set +e
+          fixture git tests.unit.test_git_repository_init_real
+          git_status=$?
+          fixture writers test_configuration_crash_recovery test_configuration_transport_interruption +            test_project_crash_recovery test_github_workflow_recovery tests.unit.test_init_transaction
+          writer_status=$?
+          set -e
+          "$python_path" -I -B - "$work/output" "$git_status" "$writer_status" <<'PY'
+          import hashlib, json, os, re, sys
+          from pathlib import Path
+          out = Path(sys.argv[1])
+          groups = {}
+          for name, exit_status in zip(("git", "writers"), map(int, sys.argv[2:]), strict=True):
+              raw = (out / (name + ".log")).read_bytes()
+              marks = re.search(rb"^Ran ([0-9]+) tests? in ", raw, re.M)
+              groups[name] = {"exit": exit_status, "testsRun": int(marks[1]) if marks else None,
+                              "sha256": hashlib.sha256(raw).hexdigest()}
+          receipt = {"sourceCommit": os.environ["RELEASE_SOURCE"], "sourceTree": os.environ["RELEASE_TREE"],
+                     "harnessCommit": os.environ["GITHUB_SHA"], "groups": groups, "installedEndToEnd": False}
+          (out / "RESULT.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+          print(json.dumps(receipt))
+          PY
+          [[ "$git_status" == 0 && "$writer_status" == 0 ]]
+      - name: Keep bounded synthetic case evidence
+        if: ${{ !cancelled() && env.MRK_WRITER_OUTPUT != '' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: exact-source-owned-writers-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_WRITER_OUTPUT }}
+          if-no-files-found: error
+          retention-days: 30
