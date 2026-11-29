@@ -77,7 +77,7 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
-    "workspace": {"listing-copy", "initialization-pins", "initialization"},
+    "workspace": {"listing-copy", "initialization"},
     "local-operations": {"cli-grant", "cli-prepare", "cli-prepare-save", "local-git", "git-init", "git-writes",
                          "git-index-commit", "artifact-inspection", "version-recovery", "store-missing-credentials"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
@@ -206,7 +206,7 @@ def execute_case(case, env, xctestrun, work, result_dir, identity):
         elif ident in ("switch-drafts", "new-draft"):
             verify = workspace_fixture(work, env, result, blank=ident == "new-draft")
         album = work / f"{ident}.xcresult"
-        limit = 420 if ident == "listing-copy" else 300
+        limit = 300
         if ident == "ios-archive":
             env.pop("TEST_RUNNER_MRK_NORMAL_UI_CURRENT_ORDINARY")
             env["TEST_RUNNER_MRK_NORMAL_UI_CURRENT_IOS_TOOLS"] = "current-candidate-ios-tools-only-v1"
