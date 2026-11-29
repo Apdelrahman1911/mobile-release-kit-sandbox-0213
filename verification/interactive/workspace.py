@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "batch"))
 sys.path[:0] = [str(Path.cwd() / "src"), str(Path.cwd() / "desktop/tools")]
 from fixtures import initialization_fixture, listing_fixture, tree_inventory
+import macos_release_ui
 from macos_release_ui import APP, UI, need, open_session, until
 
 
@@ -248,7 +249,14 @@ def main(work, action, mode):
     evidence = work / "evidence"
     identity = json.loads((evidence / "INSTALLED.json").read_bytes())
     source = identity["sourceCommit"]
-    receipt = {"identity": identity, "cases": {}}
+    # Explicitly permit the version used by this disposable driver comparison.
+    # The production 0.2.13 software, bindings, and shipping pin are untouched.
+    revision = subprocess.check_output(["/usr/bin/git", "-C", str(action), "rev-parse", "HEAD"], text=True).strip()
+    allowed_driver_revisions = {"ba613cfd496c4bac706ce012fa6f0672e6cb7890",
+                                "f1505c7541f8b9429006aeec7bc83570f57e0e60"}
+    need(revision in allowed_driver_revisions, "unexpected-comparison-driver")
+    macos_release_ui.UI_TEST_ACTION_REVISION = revision
+    receipt = {"identity": identity, "driverRevision": revision, "cases": {}}
     connection = None
     client = None
     ui = None

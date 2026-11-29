@@ -72,7 +72,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ui-test-actions/ui-test-actions
-          ref: ba613cfd496c4bac706ce012fa6f0672e6cb7890 # v4.2.4
+          ref: f1505c7541f8b9429006aeec7bc83570f57e0e60 # v4.4.1 diagnostic comparison
           path: ui-action-source
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -145,10 +145,10 @@ jobs:
           (
             set +e
             python -I -B "$GITHUB_WORKSPACE/sandbox/verification/interactive/workspace.py" "$MRK_UI_WORK" \
-              "$GITHUB_WORKSPACE/ui-action-source"
+              "$GITHUB_WORKSPACE/ui-action-source" git
             printf '%s\n' "$?" > "$MRK_UI_WORK/observer-status"
           ) > "$MRK_UI_WORK/evidence/observer.log" 2>&1 &
-      - uses: ui-test-actions/ui-test-actions@ba613cfd496c4bac706ce012fa6f0672e6cb7890 # v4.2.4
+      - uses: ui-test-actions/ui-test-actions@f1505c7541f8b9429006aeec7bc83570f57e0e60 # v4.4.1 diagnostic comparison
         with:
           target: macos
           transport: local
