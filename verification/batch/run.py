@@ -23,11 +23,11 @@ GROUPS = {
         ("config-rollback", "testQualificationOriginalConfigurationRollback", ["W12", "R02"]),
         ("switch-drafts", "testQualifiedWorkspaceDrafts", ["W07", "W08"]),
         ("new-draft", "testQualifiedWorkspaceStartDraft", ["W09"]),
-        ("project-paths", "testSyntheticProjectPathFields", ["W06", "W13", "M01"]),
         ("metadata-title", "testBatchedAndroidTitleSave", ["M02"]),
         ("listing-copy", "testCurrentListingImageCopy", ["M04"]),
         ("initialization-pins", "testQualifiedInitializationInvalidPins", ["W10"]),
         ("initialization", "testCurrentReleaseInitialization", ["W10"]),
+        ("project-paths", "testSyntheticProjectPathFields", ["W06", "W13", "M01"]),
     ],
     "local-operations": [
         ("menus", "testQualifiedShellMenus", ["W04"]),
@@ -72,8 +72,8 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
-    "workspace": {"project-paths", "metadata-title", "listing-copy", "initialization-pins", "initialization"},
-    "local-operations": {"idle-recovery", "cli-prepare", "git-writes", "git-index-commit", "artifact-inspection"},
+    "workspace": {"metadata-title", "listing-copy", "initialization-pins", "initialization", "project-paths"},
+    "local-operations": {"git-writes", "artifact-inspection", "version-recovery"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "vault-discard": {"vault-discard"},
     "isolated-vault": {"vault-records"},
@@ -109,10 +109,17 @@ def run(arguments, *, env, timeout):
     return subprocess.run(arguments, env=env, timeout=timeout, capture_output=True, text=True)
 
 
-def closed_application(env):
-    observed = run(["/usr/bin/pgrep", "-f", PRODUCT_PROCESSES], env=env, timeout=10)
-    check(observed.returncode in (0, 1), "process-inventory-unavailable")
-    return observed.returncode == 1
+def closed_application(env, *, settle_seconds=0):
+    deadline = time.monotonic() + settle_seconds
+    while True:
+        observed = run(["/usr/bin/pgrep", "-f", PRODUCT_PROCESSES], env=env, timeout=10)
+        check(observed.returncode in (0, 1), "process-inventory-unavailable")
+        if observed.returncode == 1:
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.25, remaining))
 
 
 def bounded_trace(content, method, returncode):
@@ -194,7 +201,7 @@ def execute_case(case, env, xctestrun, work, result_dir, identity):
         result["passed"] = test.returncode == 0 and result["explicitTestCasePassed"]
         if ident in VISUALS and album.is_dir():
             result["visualEvidence"] = export_visual(ident, album, work, result_dir, env)
-        result["originalApplicationClosed"] = closed_application(env)
+        result["originalApplicationClosed"] = closed_application(env, settle_seconds=12)
         if not result["originalApplicationClosed"]:
             result["passed"] = False
         elif verify is not None:

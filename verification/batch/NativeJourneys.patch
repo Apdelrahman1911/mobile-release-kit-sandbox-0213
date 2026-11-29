@@ -1782,7 +1782,7 @@
                  try require(try iosCurrentArchiveIdentity(status) == pair, "iOS terminal status identity differs")
                  let text = try iosPublicText(status)
                  for required in ["iOS request finished", "Xcode version: known exit 0.", "iOS SDK selection: known exit 0.",
-@@ -9734,8 +10413,868 @@
+@@ -9734,8 +10413,892 @@
          try require(raw.count <= 16 * 1024, "Android safe public result bound")
          _ = try remaining(5)
          print((candidateInputs ? "MRK_MACOS_ANDROID_CANDIDATE_INPUTS_UI=" : "MRK_MACOS_ANDROID_SIGNED_BUILD_UI=") + String(decoding: raw, as: UTF8.self))
@@ -1994,11 +1994,16 @@
 +    }
 +
 +    @MainActor private func qualificationSettingsSearch(_ terms: String, renderer: XCUIElement) throws {
-+        let nav = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
-+        try press(nav, "Project settings", renderer: renderer)
-+        let search = try waitElement(controls(renderer, [.searchField, .textField], label: "Search all configuration fields"),
-+                                     in: renderer, enabled: true, timeout: 20)
-+        try replace(search, with: terms, renderer: renderer)
++        try checkOriginalOwners()
++        let fields = controls(renderer, [.searchField, .textField], label: "Search all configuration fields")
++        if !fields.element(boundBy: 0).exists {
++            try qualificationNavigate("Project settings", renderer)
++            try freshExactHeading("Set up your project", in: renderer)
++        }
++        let search = try waitElement(fields, in: renderer, enabled: true, timeout: 24)
++        if search.value as? String != terms {
++            try replace(search, with: terms, renderer: renderer)
++        }
 +    }
 +
 +    @MainActor func testQualifiedShellMenus() throws {
@@ -2081,7 +2086,26 @@
 +            try select(storage, label: "Input purpose", value: "Build / signing only", renderer: renderer)
 +        }
 +        try stage("persistence-open-uninitialized") {
-+            try press(storage, "Open encrypted vault", renderer: renderer, failures: Self.privateInputFailures)
++            try press(storage, "Check storage status", renderer: renderer, failures: Self.privateInputFailures)
++            _ = try waitElement(storage.buttons.matching(identifier: "Check storage status"), in: storage,
++                                enabled: true, timeout: 24, failures: Self.privateInputFailures)
++            do {
++                try press(storage, "Open encrypted vault", renderer: renderer, failures: Self.privateInputFailures, timeout: 42)
++            } catch {
++                let signals = [
++                    ("Storage closed", "vault-storage-closed"),
++                    ("Encrypted storage is unavailable", "vault-mode-unavailable"),
++                    ("Private input is currently unavailable", "vault-input-unavailable"),
++                    ("The session action was not confirmed", "vault-status-unconfirmed"),
++                    ("The original action or context update is still pending", "vault-context-pending")
++                ]
++                for (message, code) in signals {
++                    let query = storage.staticTexts.matching(NSPredicate(
++                        format: "label CONTAINS %@ OR value CONTAINS %@ OR title CONTAINS %@", message, message, message))
++                    if query.element(boundBy: 0).exists { print("MRK_BATCH_CONTROL=\(code)") }
++                }
++                throw error
++            }
 +            try privateStatus(storage, action: "open-vault")
 +            _ = try waitElement(storage.staticTexts.matching(identifier: "Encrypted vault · uninitialized"), in: storage,
 +                                failures: Self.privateInputFailures)
