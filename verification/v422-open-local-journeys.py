@@ -1251,6 +1251,29 @@ print("native-original-close-requested")
         need(close.returncode == 0 and close.stdout == b"native-original-close-requested\n",
              "cannot-bind-and-press-original-appkit-close")
 
+    def full_navigation_route(title):
+        ui.qualification_step = "navigation-find-original-" + re.sub(r"[^a-z]+", "-", title.lower()).strip("-")
+        region = "Workspace navigation"
+        selector = ui.selector(title, category="button", region=region)
+        try:
+            found = ui.command("element.wait", selector=selector, state="enabled", timeout_ms=3000)
+        except Exception as error:
+            if (getattr(error, "status", None), getattr(error, "code", None)) not in {
+                (404, "element_not_found"), (408, "condition_timeout")
+            }:
+                raise
+            recovered = ui.reveal_with_wheel(title, selector, actionable=True, region=region)
+            if recovered is None:
+                raise
+            snapshot_id, node = recovered
+            found = {"snapshot_id": snapshot_id, "nodes": [node]}
+            ui.wheel_recoveries = getattr(ui, "wheel_recoveries", 0) + 1
+        ui.qualification_step = "navigation-activate-original-" + re.sub(r"[^a-z]+", "-", title.lower()).strip("-")
+        ui.click_observed(title, found, selector, region=region)
+        ui.qualification_step = "navigation-read-original-" + re.sub(r"[^a-z]+", "-", title.lower()).strip("-")
+        heading = ui.project_name if title == "Overview" and ui.project_name else PAGE_HEADINGS[title]
+        original_present(heading, role="heading")
+
     def full_navigation_quit():
         passed = {key for key in NAVIGATION_SCENARIOS if scenarios.get(key, {}).get("status") == "Passed"}
         need(passed == set(NAVIGATION_SCENARIOS), "navigation-original-route-roster-incomplete")
@@ -1892,7 +1915,7 @@ print("native-original-close-requested")
             preferred = {"nav-build-files": 0, "nav-recover-work": 1, "nav-automation": 2}
             for case, title in sorted(reachable, key=lambda pair: preferred.get(pair[0], 3)):
                 if selected:
-                    scenario(case, lambda title=title: local_route(title))
+                    scenario(case, lambda title=title: full_navigation_route(title))
                 else:
                     scenarios[case] = dict(status="Blocked", reason="Exact native project selection was not established")
             scenario("original-navigation-custody-and-ordinary-quit", full_navigation_quit)
