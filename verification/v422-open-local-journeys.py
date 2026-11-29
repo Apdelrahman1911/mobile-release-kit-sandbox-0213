@@ -65,6 +65,8 @@ SUITE_SCENARIOS = {
                              "independent-original-project-config-drafts"},
     "active-and-session": {"native-console-admission", "bound-native-project-selection",
                            "bounded-active-original-navigation", "memory-session-cancel-and-discard"},
+    "memory-session-only": {"native-console-admission", "bound-native-project-selection",
+                            "memory-session-cancel-and-discard"},
     "config-review-webcontent": {"native-console-admission", "bound-native-project-selection",
                                  "cancel-original-config-save-confirmation", "interrupt-owned-webcontent-with-review"},
 }
@@ -1776,6 +1778,7 @@ def observe(work, action, media, suite):
                 ("bounded-active-original-navigation", original_active_navigation),
                 ("memory-session-cancel-and-discard", memory_session_discards),
             ],
+            "memory-session-only": [("memory-session-cancel-and-discard", memory_session_discards)],
             "config-review-webcontent": [
                 ("cancel-original-config-save-confirmation", config_save_cancel),
                 ("interrupt-owned-webcontent-with-review", interrupt_owned_review_document),
