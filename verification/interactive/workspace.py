@@ -16,10 +16,26 @@ from macos_release_ui import APP, PAGE_HEADINGS, UI, need, open_session, until
 
 
 class SignedWorkspace(UI):
+    def observe_label(self, label, *, role=None, contains=False, timeout=35):
+        original_root = f"mac:{self.payload_pid()}:0"
+        def read():
+            nodes = self.command("tree.snapshot", format="full", limit=450)["nodes"]
+            if not nodes or nodes[0]["id"] != original_root or nodes[0]["role"] != "window":
+                return None
+            for node in nodes:
+                if role and node.get("role") != role:
+                    continue
+                names = (node.get("name") or "", node.get("text") or "")
+                found = any(label in name for name in names) if contains else label in names
+                if found:
+                    return node
+            return None
+        return until(read, timeout, "original-content-not-observed-" + label)
+
     def page(self, title):
         self.click(title, category="button", region="Workspace navigation")
         heading = self.project_name if title == "Overview" and self.project_name else PAGE_HEADINGS[title]
-        self.reveal(heading, category="heading")
+        self.observe_label(heading, role="heading")
 
 
 def original_sheet(ui, title):
@@ -52,10 +68,10 @@ def choose_native_path(ui, title, path):
 
 def pick_project(ui, project):
     if ui.project_name:
-        ui.page("Overview")
+        ui.click("Overview", category="button", region="Workspace navigation")
     ui.click("Open another project folder" if ui.project_name else "Choose project folder", category="button")
     choose_native_path(ui, "Choose a mobile project folder", project)
-    ui.reveal(project.name, category="heading")
+    ui.observe_label(project.name, role="heading")
     ui.project_name = project.name
 
 
@@ -116,7 +132,7 @@ def initialize(ui, work, source, result, finish):
     from mobile_release.initialization_targets import prepare_input
     baseline = json.loads((project.parent / "original-initialization-config.json").read_bytes())
     plan = prepare_input(baseline, "Apdelrahman1911/mobile-release-kit", source)
-    # Preserve digest observations for the seven fixed public targets only.
+    # Preserve digest observations for the fixed public targets only.
     after = tree_inventory(project)
     result["plannedFileReadback"] = {
         path: {"actual": after[path][2] if path in after else None,
@@ -124,7 +140,22 @@ def initialize(ui, work, source, result, finish):
                            after[path][2] == hashlib.sha256(plan.desired(index)).hexdigest()))}
         for index, path in enumerate(plan.paths)
     }
-    ui.reveal("Initialization confirmed.", contains=True)
+    saved = json.loads(config.read_bytes())
+    expected = json.loads(plan.desired(0))
+    def different_paths(left, right, path):
+        if isinstance(left, dict) and isinstance(right, dict):
+            for key in sorted(left.keys() | right.keys()):
+                if key not in left or key not in right:
+                    yield path + [key]
+                else:
+                    yield from different_paths(left[key], right[key], path + [key])
+        elif left != right:
+            yield path
+    result["configurationDifferencePaths"] = list(different_paths(saved, expected, []))
+    result["sameParsedConfiguration"] = saved == expected
+    result["pinnedToolkitSchema"] = saved.get("$schema") == expected.get("$schema")
+    ui.observe_label("Initialization confirmed.", contains=True)
+    result["confirmedByInstalledApp"] = True
     result["passed"] = True
     ui.image("initialization-original-result")
 
@@ -155,7 +186,7 @@ def listing(ui, work, result, finish):
     result["consentEnabledOriginalAction"] = True
     ui.click("Confirm local image copy", category="button")
     until(destination.is_file, 35, "reviewed-image-did-not-appear")
-    ui.reveal("Reviewed public images copied locally", category="heading")
+    ui.observe_label("Reviewed public images copied locally", role="heading")
     data = destination.read_bytes()
     need(data[:8] == b"\x89PNG\r\n\x1a\n" and data[16:24] == b"\x00\x00\x048\x00\x00\x07\x80",
          "listing-output-format-or-dimensions")
@@ -298,8 +329,8 @@ def main(work, action, mode):
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
         else:
-            record("initialization", lambda result: initialize(ui, work, source, result, finish))
             record("listing-copy", lambda result: listing(ui, work, result, finish))
+            record("initialization", lambda result: initialize(ui, work, source, result, finish))
             record("cli-version-prepare-save", lambda result: cli_version(ui, work, result))
     except Exception as error:
         receipt["setupFailure"] = f"{type(error).__name__}: {str(error)[:250]}"
