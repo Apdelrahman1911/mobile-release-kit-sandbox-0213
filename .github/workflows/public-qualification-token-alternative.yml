@@ -1,0 +1,83 @@
+name: Check whether the disposable workflow credential can satisfy the product account boundary
+on:
+  push:
+    branches: [verify/exact-0213-feature-coverage]
+    paths: ['.github/workflows/public-qualification-token-alternative.yml']
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  scopes:
+    if: >-
+      github.repository_id == '1474053971' && github.actor == 'Apdelrahman1911' &&
+      github.event.repository.private == false && github.event_name == 'push' &&
+      github.ref == 'refs/heads/verify/exact-0213-feature-coverage'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read only the account and fixed repository endpoints
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+          CHECK_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$RUNNER_KIND" = github-hosted
+          python3 -I -B - <<'PY'
+          import concurrent.futures
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import urllib.error
+          import urllib.request
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, url):
+                  return None
+
+          token = os.environ.pop('CHECK_TOKEN')
+          if not token:
+              raise SystemExit('Missing disposable workflow credential')
+          prefix = '/repos/Apdelrahman1911/mobile-release-kit-sandbox-0213'
+          checks = {'productAccountFirstRead': '/user', 'sandboxRepository': prefix,
+                    'sandboxMainRef': prefix + '/git/ref/heads/main',
+                    'sandboxActions': prefix + '/actions/runs?per_page=1',
+                    'sandboxPullRequests': prefix + '/pulls?per_page=1',
+                    'sandboxReleases': prefix + '/releases?per_page=1'}
+          origin = 'https://api.github.com'
+
+          def observe(pair):
+              name, path = pair
+              client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+              request = urllib.request.Request(origin + path, method='GET', headers={
+                  'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json',
+                  'X-GitHub-Api-Version': '2022-11-28'})
+              try:
+                  with client.open(request, timeout=10) as reply:
+                      result = {'status': reply.status}
+                      if name == 'productAccountFirstRead':
+                          value = json.loads(reply.read(16384))
+                          result['ordinaryUser'] = value.get('type') == 'User'
+                      return name, result
+              except urllib.error.HTTPError as error:
+                  return name, {'status': error.code}
+
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              outcomes = dict(pool.map(observe, checks.items()))
+          sha = os.environ['GITHUB_SHA']
+          assert re.fullmatch(r'[0-9a-f]{40}', sha)
+          assert outcomes['sandboxRepository']['status'] == 200
+          result = dict(sourceCommit='40cb526bab5fa275cf1cfa87240af809ec421e7c',
+                        harnessCommit=sha, outcomes=outcomes, productCredentialsEntered=False,
+                        hostedProviderWrites=False, productInstalledEndToEnd=False)
+          (Path(os.environ['RUNNER_TEMP']) / 'WORKFLOW-TOKEN-ALTERNATIVE.json').write_text(
+              json.dumps(result, indent=2, sort_keys=True) + '\n')
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: workflow-token-alternative-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/WORKFLOW-TOKEN-ALTERNATIVE.json
+          if-no-files-found: error
+          retention-days: 30
