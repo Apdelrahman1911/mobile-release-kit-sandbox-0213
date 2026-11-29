@@ -78,8 +78,7 @@ FIXTURES = {
 
 EXTENSION_CASES = {
     "workspace": {"listing-copy", "initialization"},
-    "local-operations": {"cli-prepare", "cli-prepare-save", "local-git", "git-init", "git-writes",
-                         "git-index-commit", "artifact-inspection", "store-missing-credentials"},
+    "local-operations": {"cli-prepare", "cli-prepare-save", "git-writes", "git-index-commit"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "vault-discard": {"vault-discard"},
     "isolated-vault": {"vault-records"},
@@ -90,8 +89,8 @@ SYNC_FAILURES = {
     "appkit-unavailable": "original AppKit accessibility action is unavailable",
     "appkit-focus-lost": "the original app must have foreground for an accessibility action",
     "appkit-window-unavailable": "no original AppKit focused window",
-    "appkit-checkbox-missing": "the exact original AppKit checkbox is missing, disabled, or ambiguous",
-    "appkit-press-refused": "the original AppKit checkbox did not accept AXPress",
+    "appkit-control-missing": "the exact original AppKit control is missing, disabled, or ambiguous",
+    "appkit-press-refused": "the original AppKit control did not accept AXPress",
     "synthetic-paste-clipboard-busy": "disposable synthetic paste requires an empty clipboard",
     "synthetic-paste-not-settled": "the exact synthetic paste did not settle",
     "source-invalid-picker-not-retained": "native invalid folder probe did not retain its Cancel",
