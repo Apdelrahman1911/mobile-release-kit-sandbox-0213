@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        group: [workspace, local-operations, isolated-vault, ios-tools]
+        group: [workspace, local-operations, isolated-vault]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:

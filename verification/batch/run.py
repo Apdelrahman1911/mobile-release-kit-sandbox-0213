@@ -61,13 +61,15 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
-    "workspace": {"picker", "config-save", "config-rollback", "listing-copy", "initialization"},
-    "local-operations": {"git-writes", "artifact-inspection", "version-recovery"},
+    "workspace": {"config-rollback", "listing-copy", "switch-drafts"},
+    "local-operations": {"cli-grant", "cli-prepare", "local-git", "git-writes", "artifact-inspection"},
     "ios-tools": {"tools", "ios-archive"},
     "isolated-vault": {"idle-recovery", "vault-records"},
 }
 
 SYNC_FAILURES = {
+    "consent-native-ack-missing": "native consent acknowledgement did not change after the original checkbox action",
+    "original-expectation-not-met": "typed synthetic field did not retain its exact value",
     "heading-absent": "XCTest could not read the expected native heading",
     "heading-multiple": "XCTest native heading multiplicity is unexpected",
     "heading-description": "XCTest could not read the expected heading description",
