@@ -1,0 +1,324 @@
+--- a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
++++ b/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
+@@ -109,11 +109,11 @@
+             // Last ENTERED fixed step only; never completion or a new observation.
+             if engineeringDiagnostic && firstFailure == nil { engineeringPhase = phase }
+         }
+-        init(seconds: TimeInterval, androidPositive: Bool = false, iosUnsigned: Bool = false,
++        init(seconds: TimeInterval, androidPositive: Bool = false, iosArchive: Bool = false,
+              iosRecovery: Bool = false, engineeringDiagnostic: Bool = false, projectDiagnostic: Bool = false) throws {
+             let now = ProcessInfo.processInfo.systemUptime
+-            guard now.isFinite, now >= 0, [androidPositive, iosUnsigned, iosRecovery].filter({ $0 }).count <= 1,
+-                  (iosRecovery ? seconds == 525 : ((androidPositive || iosUnsigned) ? seconds == 900 : (seconds == 60 || seconds == 300))),
++            guard now.isFinite, now >= 0, [androidPositive, iosArchive, iosRecovery].filter({ $0 }).count <= 1,
++                  (iosRecovery ? seconds == 525 : ((androidPositive || iosArchive) ? seconds == 900 : (seconds == 60 || seconds == 300))),
+                   (now + seconds).isFinite, now + seconds > now else {
+                 throw Refusal.condition("case clock unavailable")
+             }
+@@ -600,15 +600,15 @@
+         }
+     }
+ 
+-    @MainActor private func beginCase(seconds: TimeInterval, androidPositive: Bool = false, iosUnsigned: Bool = false,
++    @MainActor private func beginCase(seconds: TimeInterval, androidPositive: Bool = false, iosArchive: Bool = false,
+                                       iosRecovery: Bool = false, removal: Bool = false, engineeringDiagnostic: Bool = false) throws {
+         try require(caseClock == nil && journeyDeadline == nil && originalLaunch == nil && applicationsLaunch == nil,
+                     "case deadline cannot be reset")
+         try require((ProcessInfo.processInfo.environment["MRK_NORMAL_UI_REMOVAL_CHANNEL"] != nil) == removal
+-                    && (!removal || (seconds == 300 && !androidPositive && !iosUnsigned && !iosRecovery))
++                    && (!removal || (seconds == 300 && !androidPositive && !iosArchive && !iosRecovery))
+                     && !removalQuitObserved && removalChannel == nil,
+                     "removal harness channel is exclusive to its fixed case")
+-        let clock = try CaseClock(seconds: seconds, androidPositive: androidPositive, iosUnsigned: iosUnsigned,
++        let clock = try CaseClock(seconds: seconds, androidPositive: androidPositive, iosArchive: iosArchive,
+                                   iosRecovery: iosRecovery, engineeringDiagnostic: engineeringDiagnostic,
+                                   projectDiagnostic: projectRequireDiagnosticMethod?.diagnosesLaunch == true)
+         caseClock = clock
+@@ -5462,12 +5462,12 @@
+         try reveal(ready, in: renderer, line: line); ready.click() // Exactly one Apply.
+         try waitGone(dialog)
+     }
+-    @MainActor private func waitForGuidedProjectPicker(_ window: XCUIElement) throws -> XCUIElement {
++    @MainActor private func waitForGuidedProjectPicker(_ window: XCUIElement,
++        title: String = "Choose a mobile project folder", timeout: TimeInterval = 5) throws -> XCUIElement {
+         guard let clock = caseClock, let journeyDeadline else {
+             throw Refusal.condition("original project picker deadline missing")
+         }
+-        let end = min(try clock.end(within: 5), journeyDeadline)
+-        let title = "Choose a mobile project folder"
++        let end = min(try clock.end(within: timeout), journeyDeadline)
+         // XCTest's predicate waiter can report timeout even when the original
+         // window has one matching sheet. Observe that sheet directly and
+         // check the same deadline again after the original AX calls return.
+@@ -6484,6 +6484,262 @@
+         }
+     }
+ 
++    @MainActor func testTargetedSignedIOSBuildAndReimport() throws {
++        continueAfterFailure = false
++        executionTimeAllowance = 900
++        try beginCase(seconds: 900, iosArchive: true)
++        let environment = ProcessInfo.processInfo.environment
++        guard let base = environment["MRK_TARGETED_IOS_FIXTURE"],
++              base.range(of: #"^/private/tmp/mrk-normal-project-[A-Za-z0-9]{8}$"#,
++                         options: .regularExpression) != nil else {
++            throw Refusal.condition("the admitted disposable iOS fixture is absent")
++        }
++        let root = URL(fileURLWithPath: base)
++        let project = root.appendingPathComponent("project")
++        let privateInputs = root.appendingPathComponent("private")
++        let password = try String(contentsOf: privateInputs.appendingPathComponent("p12-password"), encoding: .utf8)
++        try require(!password.isEmpty && password.utf8.count <= 1024, "inactive iOS sandbox password")
++        let (app, window, renderer) = try launchForJourney(
++            profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true)
++        @MainActor func navigate(_ label: String) throws {
++            let nav = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
++            try press(nav, label, renderer: renderer)
++        }
++        @MainActor func openFile(_ url: URL) throws {
++            let sheet = try waitElement(window.sheets.containing(.button, identifier: "Cancel")
++                .containing(.button, identifier: "Open"), in: window, timeout: 22)
++            try checkOriginalOwners()
++            try goToFolder(sheet, path: url.path)
++            try nativeOpen(sheet)
++        }
++        try stage("signed-ios-sandbox-project") {
++            let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true)
++            opener.click()
++            let picker = try waitForGuidedProjectPicker(window, timeout: 22)
++            try goToFolder(picker, path: project.path)
++            try nativeOpen(picker)
++            let heading = renderer.staticTexts.matching(NSPredicate(format: "title == %@ OR label == %@", "project", "project"))
++            try require(heading.element(boundBy: 0).waitForExistence(timeout: try remaining(35)),
++                        "the selected synthetic project did not reach the dashboard")
++            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
++            _ = try waitElement(renderer.staticTexts.matching(identifier: project.path), in: renderer)
++        }
++        try stage("signed-ios-assign-original-inputs") {
++            try navigate("Signing & accounts")
++            let storage = try waitElement(named(renderer, "Where your keys are kept controls"), in: renderer)
++            try press(storage, "Start session — keep inputs in memory", renderer: renderer)
++            let scope = try waitElement(named(storage, "Private-input storage controls"), in: storage)
++            try select(scope, label: "Platform", value: "iOS", renderer: renderer)
++            try select(scope, label: "Release stage", value: "Candidate / internal testing", renderer: renderer)
++            try select(scope, label: "Input purpose", value: "Build / signing only", renderer: renderer)
++            for (kind, file) in [("Apple Distribution identity", "sandbox.p12"),
++                                 ("Apple provisioning profile", "sandbox.mobileprovision")] {
++                try select(storage, label: "What would you like to provide?", value: kind, renderer: renderer)
++                try press(storage, "Select file…", renderer: renderer)
++                try openFile(privateInputs.appendingPathComponent(file))
++                if file.hasSuffix(".p12") {
++                    let field = try waitElement(storage.secureTextFields.matching(identifier: "P12 export password"),
++                                                in: storage, enabled: true)
++                    try reveal(field, in: renderer)
++                    field.click()
++                    field.typeText(password)
++                }
++                try press(storage, "Prepare private review", renderer: renderer)
++                let keep = try waitElement(named(storage, "Explicit private-input review"), in: storage)
++                try press(keep, "Keep for this session", renderer: renderer)
++                let roster = storage.descendants(matching: .any).matching(NSPredicate(
++                    format: "label BEGINSWITH %@", "Private input · " + kind + " · item "))
++                let record = try waitElement(roster.containing(.button, identifier: "Review assignment"), in: storage, timeout: 20)
++                try press(record, "Review assignment", renderer: renderer)
++                let assign = try waitElement(named(storage, "Explicit private-input review"), in: storage)
++                try press(assign, "Assign to this context", renderer: renderer)
++                _ = try waitElement(record.staticTexts.matching(identifier: "Assigned to current submitted context"), in: record)
++            }
++        }
++        try stage("signed-ios-consent-and-build") {
++            try navigate("Build & release")
++            let tabs = try waitElement(named(renderer, "Release tasks"), in: renderer)
++            let ios = try waitElement(controls(tabs, [.radioButton, .button], label: "iOS build", prefix: true),
++                                      in: tabs, enabled: true, timeout: 22)
++            try reveal(ios, in: renderer)
++            ios.click()
++            let panel = try waitElement(named(renderer, "IOS archive controls"), in: renderer)
++            let signed = try waitElement(controls(panel, [.radioButton], label: "Sign and export IPA", prefix: true),
++                                         in: panel, enabled: true)
++            try reveal(signed, in: renderer)
++            signed.click()
++            try press(panel, "Refresh saved configuration", renderer: renderer)
++            try press(panel, "Read saved version", renderer: renderer)
++            try press(panel, "Review saved iOS inputs", renderer: renderer)
++            let review = try waitElement(named(panel, "Confirm this saved signed iOS export intent"), in: panel)
++            let consent = try waitElement(controls(review, [.checkBox], label: "I trust this project and authorize one local signed archive",
++                                                   prefix: true), in: review, enabled: true)
++            let start = try waitElement(review.buttons.matching(identifier: "Sign and export local IPA"), in: review)
++            let unchecked = (consent.value as? String) == "0" || (consent.value as? NSNumber)?.intValue == 0
++            try require(unchecked && !start.isEnabled, "signed export did not require fresh explicit consent")
++            try reveal(consent, in: renderer)
++            consent.click()
++            try press(review, "Sign and export local IPA", renderer: renderer)
++            let terminal = try waitElement(named(panel, "Completed local signed iOS artifact validation"),
++                                           in: panel, timeout: 325,
++                                           failures: ["No new iOS archive outcome was confirmed", "Cleanup needs attention"])
++            _ = try waitStaticText(terminal, matching: .contains("Signed IPA exported and validated against this retained archive."))
++        }
++        try stage("signed-ios-genuine-and-altered-reimport") {
++            let contents = FileManager.default.enumerator(at: project, includingPropertiesForKeys: [.isRegularFileKey],
++                                                          options: [.skipsPackageDescendants])
++            var output: [URL] = []
++            var count = 0
++            while let item = contents?.nextObject() as? URL {
++                count += 1
++                try require(count < 12000, "signed fixture output inventory exceeded its bound")
++                if item.pathExtension == "ipa", try item.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
++                    output.append(item)
++                }
++            }
++            guard output.count == 1, let genuine = output.first else {
++                throw Refusal.condition("the original retained signed IPA was not unique")
++            }
++            let raw = try Data(contentsOf: genuine)
++            try require(!raw.isEmpty && raw.count <= 64 * 1024 * 1024, "signed fixture output exceeded its size")
++            let altered = privateInputs.appendingPathComponent("altered-validation-fixture.ipa")
++            try (raw + Data("MRK validation sentinel".utf8)).write(to: altered, options: [.withoutOverwriting])
++            try navigate("Build files")
++            try select(renderer, label: "Artifact format", value: "iOS app package (.ipa)", renderer: renderer)
++            for (input, structure) in [(genuine, "Passed this check"), (altered, "Failed this check")] {
++                let selected = try Data(contentsOf: input)
++                let hash = SHA256.hash(data: selected).map { String(format: "%02x", $0) }.joined()
++                try press(renderer, "Choose IPA", renderer: renderer)
++                try openFile(input)
++                try press(renderer, "Review artifact inspection", renderer: renderer)
++                let review = try waitElement(named(renderer, "Confirm selected artifact inspection"), in: renderer)
++                let checkbox = try waitElement(controls(review, [.checkBox], label: "I understand this inspects only the selected bytes",
++                                                         prefix: true), in: review, enabled: true)
++                let start = try waitElement(review.buttons.matching(identifier: "Inspect selected bytes"), in: review)
++                try require(!start.isEnabled, "artifact inspection did not require separate consent")
++                try reveal(checkbox, in: renderer)
++                checkbox.click()
++                try press(review, "Inspect selected bytes", renderer: renderer)
++                let report = try waitElement(named(renderer, "Artifact byte inspection result"), in: renderer, timeout: 100)
++                let digest = report.staticTexts.matching(NSPredicate(format: "title CONTAINS %@ OR label CONTAINS %@", hash, hash))
++                try require(digest.element(boundBy: 0).waitForExistence(timeout: try remaining(23)),
++                            "reimport did not bind the original selected IPA bytes")
++                let row = try waitElement(report.descendants(matching: .tableRow)
++                    .containing(.staticText, identifier: "Package or archive structure"), in: report)
++                _ = try waitElement(row.staticTexts.matching(identifier: structure), in: row)
++                try require(try Data(contentsOf: genuine) == raw && Data(contentsOf: input) == selected,
++                            "reimport changed the original IPA")
++                try press(renderer, "Discard selection and review", renderer: renderer)
++            }
++        }
++        try stage("signed-ios-quit") {
++            let quit = try quitSheet(app, window)
++            try click(quit.buttons.matching(identifier: "Quit"), "the original Quit was unavailable")
++            try completeNormalQuit(app)
++            try acceptFinalScenario()
++        }
++    }
++
++    @MainActor func testTargetedASCBundleRead() throws {
++        continueAfterFailure = false
++        executionTimeAllowance = 300
++        try beginCase(seconds: 300)
++        let environment = ProcessInfo.processInfo.environment
++        guard let base = environment["MRK_TARGETED_ASC_FIXTURE"],
++              base.range(of: #"^/private/tmp/mrk-normal-project-[A-Za-z0-9]{8}$"#,
++                         options: .regularExpression) != nil else {
++            throw Refusal.condition("the admitted disposable Store fixture is absent")
++        }
++        let project = base + "/project"
++        let key = base + "/private/asc.p8"
++        let ids = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: base + "/private/ids.json")))
++        guard let ids = ids as? [String: String], let keyId = ids["keyId"], let issuerId = ids["issuerId"],
++              keyId.range(of: #"^[A-Z0-9]{10}$"#, options: .regularExpression) != nil,
++              UUID(uuidString: issuerId) != nil else {
++            throw Refusal.condition("the disposable Store credential identifiers are unavailable")
++        }
++        let (app, window, renderer) = try launchForJourney(
++            profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true)
++        try stage("asc-sandbox-project") {
++            let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true)
++            opener.click()
++            let picker = try waitForGuidedProjectPicker(window, timeout: 22)
++            try goToFolder(picker, path: project)
++            try nativeOpen(picker)
++            let heading = renderer.staticTexts.matching(NSPredicate(format: "title == %@ OR label == %@", "project", "project"))
++            try require(heading.element(boundBy: 0).waitForExistence(timeout: try remaining(35)),
++                        "the selected synthetic project did not reach the dashboard")
++            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
++            _ = try waitElement(renderer.staticTexts.matching(identifier: project), in: renderer, timeout: 35)
++            try expand(renderer, prefix: "Saved version details", renderer: renderer)
++            try press(renderer, "Read saved version again", renderer: renderer)
++            _ = try waitStaticText(renderer, matching: .contains("Saved values read for these settings"))
++        }
++        try stage("asc-private-keep-and-assign") {
++            let navigation = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
++            try press(navigation, "Signing & accounts", renderer: renderer)
++            let storage = try waitElement(named(renderer, "Where your keys are kept controls"), in: renderer)
++            try press(storage, "Start session — keep inputs in memory", renderer: renderer)
++            let scope = try waitElement(named(storage, "Private-input storage controls"), in: storage)
++            try select(scope, label: "Platform", value: "iOS", renderer: renderer)
++            try select(scope, label: "Release stage", value: "Candidate / internal testing", renderer: renderer)
++            try select(scope, label: "Input purpose", value: "Store access only", renderer: renderer)
++            try select(scope, label: "Where will Store operations run?", value: "This Mac (local credentials)", renderer: renderer)
++            try select(storage, label: "What would you like to provide?", value: "App Store Connect API key", renderer: renderer)
++            try press(storage, "Select file…", renderer: renderer)
++            let sheet = try waitElement(window.sheets.containing(.button, identifier: "Cancel")
++                .containing(.button, identifier: "Open"), in: window, timeout: 22)
++            try checkOriginalOwners()
++            try goToFolder(sheet, path: key)
++            try nativeOpen(sheet)
++            for (label, value) in [("App Store Connect key ID", keyId), ("App Store Connect issuer ID", issuerId)] {
++                let field = try waitElement(storage.secureTextFields.matching(identifier: label), in: storage, enabled: true)
++                try reveal(field, in: renderer)
++                field.click()
++                field.typeText(value)
++            }
++            try press(storage, "Prepare private review", renderer: renderer)
++            let keep = try waitElement(named(storage, "Explicit private-input review"), in: storage)
++            try press(keep, "Keep for this session", renderer: renderer)
++            try press(storage, "Review assignment", renderer: renderer)
++            let assign = try waitElement(named(storage, "Explicit private-input review"), in: storage)
++            try press(assign, "Assign to this context", renderer: renderer)
++            _ = try waitElement(storage.staticTexts.matching(identifier: "Assigned to current submitted context"), in: storage)
++            try press(renderer, "Open Store access test", renderer: renderer)
++        }
++        try stage("asc-read-only-consent") {
++            let access = try waitElement(named(renderer, "Local App Store Connect access check"), in: renderer)
++            try expand(access, prefix: "Check Bundle ID registration instead", renderer: renderer)
++            try press(access, "Review Bundle ID check", renderer: renderer)
++            let review = try waitElement(named(renderer, "Saved Bundle ID registration check"), in: renderer)
++            let consent = try waitElement(review.checkBoxes.matching(identifier: "I authorize this read-only Bundle ID check."),
++                                         in: review, enabled: true)
++            let start = try waitElement(review.buttons.matching(identifier: "Check saved Bundle ID"), in: review)
++            try require(((consent.value as? String) == "0" || (consent.value as? NSNumber)?.intValue == 0) && !start.isEnabled,
++                        "the Apple read was available before fresh consent")
++            try reveal(consent, in: renderer)
++            consent.click()
++            try press(review, "Check saved Bundle ID", renderer: renderer)
++            _ = try waitElement(review.staticTexts.matching(identifier: "Matching Bundle ID returned"), in: review,
++                                timeout: 120, failures: ["Apple did not permit this read", "Bundle ID was not checked",
++                                                         "No matching Bundle ID returned for this key"])
++        }
++        try stage("asc-session-discard-and-quit") {
++            let navigation = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
++            try press(navigation, "Signing & accounts", renderer: renderer)
++            let storage = try waitElement(named(renderer, "Where your keys are kept controls"), in: renderer)
++            try press(storage, "Discard session…", renderer: renderer)
++            let confirmation = try waitElement(named(storage, "Confirm private-input lock"), in: storage)
++            try press(confirmation, "Discard session", renderer: renderer)
++            _ = try waitElement(storage.buttons.matching(identifier: "Start session — keep inputs in memory"),
++                                in: storage, enabled: true)
++            let quit = try quitSheet(app, window)
++            try click(quit.buttons.matching(identifier: "Quit"), "the original Quit was unavailable")
++            try completeNormalQuit(app)
++            try acceptFinalScenario()
++        }
++    }
++
+     @MainActor func testCurrentGuidedWorkspaceAndCli() throws {
+         projectRequireDiagnosticMethod = .guidedWorkspace
+         defer { projectRequireDiagnosticMethod = nil }
+@@ -8809,7 +9065,7 @@
+         defer { packagedRequireDiagnosticActive = false }
+         continueAfterFailure = false
+         executionTimeAllowance = 900
+-        try beginCase(seconds: 900, iosUnsigned: true)
++        try beginCase(seconds: 900, iosArchive: true)
+         guard let clock = caseClock else { throw Refusal.condition("iOS original clock absent") }
+         let successCutoff = clock.deadline - 150
+         journeyDeadline = successCutoff

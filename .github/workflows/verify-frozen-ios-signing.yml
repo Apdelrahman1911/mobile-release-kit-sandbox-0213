@@ -11,12 +11,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TOOLING_SHA: c1c5af9ace667778812136dd8f2fe0bb3324469f
-  TOOLING_TREE: abc9e6a2a0c2b9fa4e66d0e03ccb88558df43105
-  BUILD_RUN: '46239262390'
-  CARRIER_RUN: '46254524470'
-  INSTALL_SHA: 89bd2ac605936a9eaeb660cb0dd151ccf526d281407449a7d9cdf82a47d62ce3
-  CORE_SHA: 24fbcab075090b06f2e5c7ae13a6c6fefd48cbd3bb3024361b4a2879366f8b3e
+  TOOLING_SHA: 511c6b6d11e88f7aacc290b5df3d13d46da372f9
+  TOOLING_TREE: e4f41fb0dc546924e1c286b9e335bddf7347292f
+  BUILD_RUN: '46289878401'
+  CARRIER_RUN: '46302897782'
+  INSTALL_SHA: a8dbfc04a668545f4c826c347bd0ef8cf42b4deb7d38a0e3fae1790c60f0eded
+  CORE_SHA: 1d154599a1cdcbd7ac9c29bf0763dc13de6ba589b28eb228e0f4be9c5624fe5a
   DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
 
 jobs:
@@ -59,8 +59,8 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           repository: Apdelrahman1911/mobile-release-kit
-          run-id: '46254524470'
-          name: macos-release-frozen-c1c5af9ace667778812136dd8f2fe0bb3324469f-46254524470-1
+          run-id: '46302897782'
+          name: macos-release-frozen-511c6b6d11e88f7aacc290b5df3d13d46da372f9-46302897782-1
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/mrk-frozen-media
       - name: Verify and extract the pinned signed Core without credentials
@@ -159,3 +159,280 @@ jobs:
           path: ${{ runner.temp }}/IOS-CORE-CHECK.json
           if-no-files-found: error
           retention-days: 7
+
+  installed-asc:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1474053971' &&
+      github.event.repository.private == false && github.ref == 'refs/heads/main' &&
+      github.actor_id == '104788132' && github.triggering_actor == 'Apdelrahman1911' &&
+      github.sha == github.workflow_sha
+    name: Apple installed-app qualification (${{ matrix.scenario }})
+    runs-on: macos-26
+    timeout-minutes: 42
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [bundle-read, signed-ios]
+    environment: mobile-candidate
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+    steps:
+      - name: Require a clean Apple Silicon console
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_KIND" == github-hosted && "$RUNNER_ARCH" == ARM64 && $(uname -m) == arm64 ]]
+          [[ $(sw_vers -productVersion) == 26.* && $(id -un) == runner ]]
+          [[ ! -e "/Applications/Mobile Release Kit.app" && ! -e "/Library/Application Support/MobileReleaseKit" ]]
+          [[ ! -e "$HOME/Library/Application Support/dev.mobile-release-kit.desktop" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: ${{ env.TOOLING_SHA }}
+          path: tooling
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.14.7'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: '46302897782'
+          name: macos-release-frozen-511c6b6d11e88f7aacc290b5df3d13d46da372f9-46302897782-1
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/asc-exact-media
+      - name: Verify all attestations and match the original package
+        working-directory: tooling
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$TOOLING_SHA" && "$(git rev-parse 'HEAD^{tree}')" == "$TOOLING_TREE" ]]
+          media="$RUNNER_TEMP/asc-exact-media"
+          python3 -I -B desktop/tools/macos_release_media.py verify "$media"             --source "$TOOLING_SHA" --tree "$TOOLING_TREE" --build-run "$BUILD_RUN" --carrier-run "$CARRIER_RUN"
+          jq -e --arg install "$INSTALL_SHA" '.packages["Install.pkg"].sha256 == $install' "$media/RELEASE-MANIFEST.json" > /dev/null
+          for asset in "$media"/*; do
+            gh attestation verify "$asset" --repo Apdelrahman1911/mobile-release-kit --source-ref refs/heads/main               --source-digest "$TOOLING_SHA" --deny-self-hosted-runners               --signer-workflow Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-macos-installed.yml
+          done
+      - name: Install the final package and build the pinned native harness before credentials are present
+        working-directory: tooling
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -z "${GH_TOKEN:-}" && -z "${GITHUB_TOKEN:-}" && -z "${MOBILE_RELEASE_ASC_PRIVATE_KEY_P8_BASE64:-}" ]]
+          work=$(mktemp -d "$RUNNER_TEMP/mrk-asc-ui.XXXXXXXX")
+          printf 'MRK_ASC_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          mkdir -m 700 "$work/evidence" "$work/xc-tmp"
+          python3 -I -B desktop/tools/macos_release_ui.py install "$RUNNER_TEMP/asc-exact-media" "$work" --suite workspace
+          jq -e --arg source "$TOOLING_SHA" --arg package "$INSTALL_SHA"             '.sourceCommit == $source and .packageSha256 == $package and .nativeSignaturesVerified == true'             "$work/evidence/INSTALLED.json" > /dev/null
+          patch="$GITHUB_WORKSPACE/ios/AppleStoreJourneys.patch"
+          [[ $(shasum -a 256 "$patch" | cut -f1 -d' ') == 5753ada0e836ad3ad7095a176e91b4f3ad8ff30de422be26c5655a7e3d18186a ]]
+          git apply --check "$patch"
+          git apply "$patch"
+          [[ $(git diff --name-only) == desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift ]]
+          git diff --check
+          xcodebuild -project desktop/native/macos-normal-ui/MRKNormalAppUI.xcodeproj -scheme MRKNormalAppUI             -configuration Debug -destination 'platform=macOS,arch=arm64'             -derivedDataPath "$work/DerivedData" -jobs 2 -disableAutomaticPackageResolution             COMPILER_INDEX_STORE_ENABLE=NO build-for-testing
+      - name: Use the sandbox key only for the app's explicit read-only lookup
+        if: matrix.scenario == 'bundle-read'
+        env:
+          MOBILE_RELEASE_ASC_PRIVATE_KEY_P8_BASE64: ${{ secrets.MOBILE_RELEASE_ASC_PRIVATE_KEY_P8_BASE64 }}
+          MOBILE_RELEASE_ASC_KEY_ID: ${{ secrets.MOBILE_RELEASE_ASC_KEY_ID }}
+          MOBILE_RELEASE_ASC_ISSUER_ID: ${{ secrets.MOBILE_RELEASE_ASC_ISSUER_ID }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          ulimit -c 0
+          [[ "$MRK_ASC_WORK" =~ ^/Users/runner/work/_temp/mrk-asc-ui[.][A-Za-z0-9]{8}$ ]]
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && $(git -C tooling rev-parse HEAD) == "$TOOLING_SHA" ]]
+          scratch=$(/usr/bin/mktemp -d /private/tmp/mrk-normal-project-XXXXXXXX)
+          trap '/bin/rm -f "$scratch/private/asc.p8" "$scratch/private/ids.json"' EXIT
+          mkdir -m 700 "$scratch/private" "$scratch/project"
+          # This roster is the existing public synthetic iOS app. No executable hook or credential is copied from it.
+          git archive "$GITHUB_SHA" ios/.gitignore ios/Info.plist ios/MRKFixture.xcodeproj             ios/main.m ios/public/version.xcconfig ios/release/mobile-release.json | tar -x --strip-components=1 -C "$scratch/project"
+          export MRK_ASC_FIXTURE="$scratch"
+          python3 -I -B - <<'PYTHON'
+          import base64, json, os, re, uuid
+          from pathlib import Path
+
+          private = Path(os.environ["MRK_ASC_FIXTURE"]) / "private"
+          value = base64.b64decode(os.environ["MOBILE_RELEASE_ASC_PRIVATE_KEY_P8_BASE64"], validate=True)
+          key = os.environ["MOBILE_RELEASE_ASC_KEY_ID"]
+          issuer = os.environ["MOBILE_RELEASE_ASC_ISSUER_ID"]
+          if not (100 <= len(value) <= 8192 and re.fullmatch("[A-Z0-9]{10}", key) and uuid.UUID(issuer)):
+              raise SystemExit("the protected sandbox credential document was refused")
+          for name, data in (("asc.p8", value), ("ids.json", json.dumps({
+                             "keyId": key, "issuerId": issuer}).encode())):
+              with (private / name).open("xb") as f:
+                  f.write(data)
+          PYTHON
+          unset MOBILE_RELEASE_ASC_PRIVATE_KEY_P8_BASE64 MOBILE_RELEASE_ASC_KEY_ID MOBILE_RELEASE_ASC_ISSUER_ID
+          before=$(mktemp "$MRK_ASC_WORK/project-before.XXXXXXXX")
+          after=$(mktemp "$MRK_ASC_WORK/project-after.XXXXXXXX")
+          (cd "$scratch/project"; find . -type f -print0 | xargs -0 shasum -a 256 | LC_ALL=C sort) > "$before"
+          shopt -s nullglob
+          files=("$MRK_ASC_WORK"/DerivedData/Build/Products/MRKNormalAppUI_*.xctestrun)
+          [[ ${#files[@]} == 1 && -f "${files[0]}" && ! -L "${files[0]}" ]]
+          trace="$MRK_ASC_WORK/private-xctest.log"
+          result=0
+          /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/Users/runner USER=runner LOGNAME=runner             "TMPDIR=$MRK_ASC_WORK/xc-tmp/" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 TZ=UTC             DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer             TEST_RUNNER_MRK_NORMAL_UI_HOSTED_JOB=github-hosted-macos26-arm64             "TEST_RUNNER_MRK_NORMAL_UI_APPLICATION_SOURCE=$TOOLING_SHA"             "TEST_RUNNER_MRK_NORMAL_UI_HARNESS_SOURCE=$GITHUB_SHA"             TEST_RUNNER_MRK_NORMAL_UI_CURRENT_ORDINARY=current-candidate-ordinary-only-v1             "TEST_RUNNER_MRK_TARGETED_ASC_FIXTURE=$scratch"             /usr/bin/xcodebuild test-without-building -xctestrun "${files[0]}"             -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO             -test-timeouts-enabled YES -default-test-execution-time-allowance 300             -maximum-test-execution-time-allowance 300 -resultBundlePath "$MRK_ASC_WORK/asc-private.xcresult"             -only-testing:MRKNormalAppUITests/NormalAppUITests/testTargetedASCBundleRead > "$trace" 2>&1 || result=$?
+          /bin/rm -f "$scratch/private/asc.p8" "$scratch/private/ids.json"
+          (cd "$scratch/project"; find . -type f -print0 | xargs -0 shasum -a 256 | LC_ALL=C sort) > "$after"
+          export MRK_ASC_RETURN="$result"
+          python3 -I -B - "$trace" "$before" "$after" <<'PYTHON'
+          import json, os, re, sys
+          from pathlib import Path
+
+          trace, before, after = map(Path, sys.argv[1:])
+          content = trace.read_text(errors="replace")
+          steps = ("asc-sandbox-project","asc-private-keep-and-assign","asc-read-only-consent","asc-session-discard-and-quit")
+          stages = {stage: stage in content for stage in steps}
+          returned = int(os.environ["MRK_ASC_RETURN"])
+          same = before.read_bytes() == after.read_bytes()
+          passed = returned == 0 and same and bool(re.search(r"(?m)^Test Case .+testTargetedASCBundleRead\]' passed ", content))
+          work = Path(os.environ["MRK_ASC_WORK"])
+          bound = json.loads((work / "evidence/INSTALLED.json").read_bytes())
+          bound.update(testPassed=passed, xctestReturn=returned, sameProjectBytes=same, observedStages=stages)
+          out = work / "evidence/ASC-INSTALLED.json"
+          out.write_text(json.dumps(bound,sort_keys=True)+"\n")
+          print(out.read_text(), end="")
+          raise SystemExit(0 if passed else 1)
+          PYTHON
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() && env.MRK_ASC_WORK != '' && matrix.scenario == 'bundle-read' }}
+        with:
+          name: exact-frozen-asc-installed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_ASC_WORK }}/evidence/ASC-INSTALLED.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Sign, export, and reimport through the installed app on this disposable Mac
+        if: matrix.scenario == 'signed-ios'
+        env:
+          MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_BASE64 }}
+          MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD }}
+          MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64 }}
+          MOBILE_RELEASE_APPLE_TEAM_ID: ${{ vars.MOBILE_RELEASE_APPLE_TEAM_ID }}
+          MOBILE_RELEASE_APPLE_DISTRIBUTION_CERTIFICATE_SHA256: ${{ vars.MOBILE_RELEASE_APPLE_DISTRIBUTION_CERTIFICATE_SHA256 }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          ulimit -c 0
+          [[ "$MRK_ASC_WORK" =~ ^/Users/runner/work/_temp/mrk-asc-ui[.][A-Za-z0-9]{8}$ ]]
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && $(git -C tooling rev-parse HEAD) == "$TOOLING_SHA" ]]
+          scratch=$(/usr/bin/mktemp -d /private/tmp/mrk-normal-project-XXXXXXXX)
+          selected=/Applications/Xcode.app
+          required=/Applications/Xcode_26.3.app
+          original_developer=$(/usr/bin/xcode-select -p)
+          backup="/Applications/.mrk-xcode-original-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cleanup() {
+            result=$?
+            trap - EXIT
+            /bin/rm -f "$scratch/private/sandbox.p12" "$scratch/private/p12-password"               "$scratch/private/sandbox.mobileprovision" "$scratch/private/altered-validation-fixture.ipa"
+            if [[ -L "$backup" ]]; then
+              /usr/bin/sudo -n /bin/mv -h "$backup" "$selected" || exit 1
+              /usr/bin/sudo -n /usr/bin/xcode-select --switch "$original_developer" || exit 1
+            fi
+            exit "$result"
+          }
+          trap cleanup EXIT
+          if [[ "$(/usr/bin/xcodebuild -version)" != $'Xcode 26.3\nBuild version 17C529' ]]; then
+            [[ -L "$selected" && -d "$required" && ! -L "$required" && ! -e "$backup" && ! -L "$backup" ]]
+            /usr/bin/codesign --verify --strict --test-requirement '=anchor apple and identifier "com.apple.dt.Xcode"' "$required"
+            /usr/bin/sudo -n /bin/mv -h "$selected" "$backup"
+            /usr/bin/sudo -n /bin/ln -s Xcode_26.3.app "$selected"
+            /usr/bin/sudo -n /usr/bin/xcode-select --switch "$required/Contents/Developer"
+          fi
+          [[ "$(/usr/bin/xcodebuild -version)" == $'Xcode 26.3\nBuild version 17C529' ]]
+          mkdir -m 700 "$scratch/private" "$scratch/project"
+          git archive "$GITHUB_SHA" ios/.gitignore ios/Info.plist ios/MRKFixture.xcodeproj             ios/main.m ios/public/version.xcconfig ios/release/mobile-release.json | tar -x --strip-components=1 -C "$scratch/project"
+          export MRK_IOS_FIXTURE="$scratch"
+          python3 -I -B - <<'PYTHON'
+          import base64, json, os, re
+          from pathlib import Path
+
+          root = Path(os.environ["MRK_IOS_FIXTURE"])
+          private = root / "private"
+          names = {"sandbox.p12": "MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_BASE64",
+                   "sandbox.mobileprovision": "MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64"}
+          for file, variable in names.items():
+              value = base64.b64decode(os.environ[variable], validate=True)
+              if not 100 <= len(value) <= 4 * 1024**2:
+                  raise SystemExit("the sandbox signing input length was refused")
+              with (private / file).open("xb") as f:
+                  f.write(value)
+          password = os.environ["MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD"].encode()
+          if not 1 <= len(password) <= 1024:
+              raise SystemExit("the sandbox signing password was refused")
+          with (private / "p12-password").open("xb") as f:
+              f.write(password)
+          team, cert = (os.environ[k] for k in ("MOBILE_RELEASE_APPLE_TEAM_ID",
+                          "MOBILE_RELEASE_APPLE_DISTRIBUTION_CERTIFICATE_SHA256"))
+          if not (re.fullmatch("[A-Z0-9]{10}", team) and re.fullmatch("[a-f0-9]{64}", cert)):
+              raise SystemExit("the sandbox public signing policy was refused")
+          config = root / "project/release/mobile-release.json"
+          data = json.loads(config.read_bytes())
+          if data["ios"]["bundleId"] != "io.github.apdelrahman1911.mrksandbox0213":
+              raise SystemExit("the sandbox bundle identity differs")
+          data["ios"].update(teamId=team, distributionCertificateSha256=cert)
+          config.write_text(json.dumps(data, sort_keys=True, indent=2)+"\n")
+          PYTHON
+          unset MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_BASE64 MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD             MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64
+          snapshot() {
+            /usr/bin/security list-keychains -d user | LC_ALL=C sort
+            for folder in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+              if [[ -d "$folder" ]]; then
+                find "$folder" -type f -name '*.mobileprovision' -exec shasum -a 256 {} + | LC_ALL=C sort
+              fi
+            done
+            (cd "$scratch/project"; find . -path './.mobile-release' -prune -o -type f -print0 | xargs -0 shasum -a 256 | LC_ALL=C sort)
+          }
+          # Only comparisons of private host state are retained.
+          snapshot > "$MRK_ASC_WORK/ios-before.txt"
+          shopt -s nullglob
+          files=("$MRK_ASC_WORK"/DerivedData/Build/Products/MRKNormalAppUI_*.xctestrun)
+          [[ ${#files[@]} == 1 && -f "${files[0]}" && ! -L "${files[0]}" ]]
+          trace="$MRK_ASC_WORK/private-ios-xctest.log"
+          result=0
+          /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/Users/runner USER=runner LOGNAME=runner             "TMPDIR=$MRK_ASC_WORK/xc-tmp/" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 TZ=UTC             DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer             TEST_RUNNER_MRK_NORMAL_UI_HOSTED_JOB=github-hosted-macos26-arm64             "TEST_RUNNER_MRK_NORMAL_UI_APPLICATION_SOURCE=$TOOLING_SHA"             "TEST_RUNNER_MRK_NORMAL_UI_HARNESS_SOURCE=$GITHUB_SHA"             TEST_RUNNER_MRK_NORMAL_UI_CURRENT_ORDINARY=current-candidate-ordinary-only-v1             "TEST_RUNNER_MRK_TARGETED_IOS_FIXTURE=$scratch"             /usr/bin/xcodebuild test-without-building -xctestrun "${files[0]}"             -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO             -test-timeouts-enabled YES -default-test-execution-time-allowance 900             -maximum-test-execution-time-allowance 900 -resultBundlePath "$MRK_ASC_WORK/private-ios.xcresult"             -only-testing:MRKNormalAppUITests/NormalAppUITests/testTargetedSignedIOSBuildAndReimport > "$trace" 2>&1 || result=$?
+          snapshot > "$MRK_ASC_WORK/ios-after.txt"
+          export MRK_SIGNED_IOS_RETURN="$result"
+          python3 -I -B - "$trace" <<'PYTHON'
+          import hashlib, json, os, re, sys
+          from pathlib import Path
+
+          work = Path(os.environ["MRK_ASC_WORK"])
+          content = Path(sys.argv[1]).read_text(errors="replace")
+          steps = ("signed-ios-sandbox-project","signed-ios-assign-original-inputs","signed-ios-consent-and-build",
+                   "signed-ios-genuine-and-altered-reimport","signed-ios-quit")
+          stages = {stage: stage in content for stage in steps}
+          returned = int(os.environ["MRK_SIGNED_IOS_RETURN"])
+          clean = (work / "ios-before.txt").read_bytes() == (work / "ios-after.txt").read_bytes()
+          passed = returned == 0 and clean and bool(re.search(r"(?m)^Test Case .+testTargetedSignedIOSBuildAndReimport\]' passed ", content))
+          install = json.loads((work / "evidence/INSTALLED.json").read_bytes())
+          if passed:
+              ipas = tuple((Path(os.environ["MRK_IOS_FIXTURE"]) / "project").rglob("*.ipa"))
+              if len(ipas) != 1:
+                  raise SystemExit("no unique original signed IPA")
+              with ipas[0].open("rb") as f:
+                  install["iosArtifactSha256"] = hashlib.file_digest(f, "sha256").hexdigest()
+          install.update(testPassed=passed, xctestReturn=returned, privateSigningAndPublicProjectStateRestored=clean, observedStages=stages)
+          out = work / "evidence/IOS-INSTALLED.json"
+          out.write_text(json.dumps(install,sort_keys=True)+"\n")
+          print(out.read_text(), end="")
+          raise SystemExit(0 if passed else 1)
+          PYTHON
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() && env.MRK_ASC_WORK != '' && matrix.scenario == 'signed-ios' }}
+        with:
+          name: exact-frozen-ios-installed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_ASC_WORK }}/evidence/IOS-INSTALLED.json
+          if-no-files-found: warn
+          retention-days: 14
