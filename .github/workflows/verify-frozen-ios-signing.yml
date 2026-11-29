@@ -100,7 +100,7 @@ jobs:
               producer = json.loads((medium / "producer.json").read_bytes())["releaseSet"]["current"]
               if record(package)["sha256"] != os.environ["INSTALL_SHA"] or producer["packageSha256"] != os.environ["INSTALL_SHA"]:
                   raise SystemExit("frozen package digest mismatch")
-              subprocess.run(["/usr/bin/pkgutil", "--check-signature", str(package)],
+              subprocess.run(["/usr/sbin/pkgutil", "--check-signature", str(package)],
                              check=True, timeout=30, stdout=subprocess.DEVNULL)
               subprocess.run(["/usr/bin/xar", "-xf", str(package), scripts], cwd=stage, check=True, timeout=120)
           archive = stage / scripts
