@@ -229,6 +229,14 @@ class UI:
                         event[key] = {field: metric[field] for field in ("mode", "settled", "elapsed_ms") if field in metric}
         except Exception as error:
             event.update(error=type(error).__name__, httpStatus=getattr(error, "status", None))
+            details = getattr(error, "details", None)
+            if isinstance(details, dict):
+                event["errorDetails"] = {
+                    key: details[key] for key in ("reason", "scrolls", "matched_hidden", "reached_boundary")
+                    if type(details.get(key)) in {int, bool} or details.get(key) in (
+                        "offscreen", "not_found", "disabled", "hidden", "occluded",
+                    )
+                }
             payload = getattr(error, "payload", None)
             if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
                 event["errorCode"] = payload["error"].get("code")
@@ -275,6 +283,12 @@ class UI:
                              timeout_ms=10000)
         return self.original_node(name, found)
 
+    def scroll_to(self, selector, region):
+        params = {"selector": selector, "max_scrolls": 12}
+        if region:
+            params["container_selector"] = {"label": region}
+        return self.command("element.scroll_into_view", **params)
+
     def reveal(self, name, *, category=None, contains=False, enabled=False, actionable=False, region=None):
         selector = self.selector(name, category=category, contains=contains, enabled=enabled, region=region)
         found = self.command("element.find", selector=selector)
@@ -284,7 +298,7 @@ class UI:
             if (node["visible"] and bounds.get("width", 0) > 0 and bounds.get("height", 0) > 0
                     and (not actionable or node["enabled"])):
                 return self.original_node(name, found)
-        found = self.command("element.scroll_into_view", selector=selector, max_scrolls=12)
+        found = self.scroll_to(selector, region)
         return self.original_node(name, found)
 
     def click(self, name, *, category=None, contains=False, region=None):
@@ -304,7 +318,7 @@ class UI:
                     raise
                 if status == (422, "element_not_actionable") and details and details.get("reason") == "offscreen":
                     selector = self.selector(name, category=category, contains=contains, enabled=True, region=region)
-                    self.command("element.scroll_into_view", selector={**selector, "id": target["id"]}, max_scrolls=12)
+                    self.scroll_to(selector, region)
                 elif status != (409, "stale_snapshot"):
                     raise
 
@@ -1136,9 +1150,9 @@ def observe(work, action, media, suite):
                     save()
             return 0 if scenarios.keys() == SUITE_SCENARIOS[suite] and all(row["status"] == "Passed" for row in scenarios.values()) else 1
         if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
-            scenario("cold-runtime-and-cli-denial", startup)
             scenario("cancel-native-project-picker", cancel_picker)
             selected = scenario("project-picker-and-saved-config", select_project)
+            scenario("cold-runtime-and-cli-denial", startup)
             for label, page in NAVIGATION_SCENARIOS.items():
                 scenario(label, lambda page=page: ui.page(page))
             if selected:

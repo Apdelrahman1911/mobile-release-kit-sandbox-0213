@@ -76,7 +76,7 @@ jobs:
         run: |
           set -euo pipefail
           overlay=sandbox-test-source/verification/ui-v424/observer.py
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '9e82049145c6d45919e1e10e7c414bbb7172602f1f6d542266bc7291927d8d1d' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '482d7c87d102870156e09041535e8e44f2379c459fbfdff046e5d0b882c78857' ]]
           cp "$overlay" desktop/tools/macos_release_ui.py
       - name: Bind assets and attestations and install the exact signed DMG
         env:
