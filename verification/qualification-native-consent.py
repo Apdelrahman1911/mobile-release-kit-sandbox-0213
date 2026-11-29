@@ -70,6 +70,29 @@ def exercise():
     assert bound.is_file() and not bound.is_symlink()
     fixture = work / "MRK Verification Android"
     assert fixture.resolve(strict=True) == fixture and fixture.is_dir() and not fixture.is_symlink()
+    git = ["/usr/bin/git", "--no-optional-locks", "-C", str(fixture)]
+    index = fixture / ".git/index"
+    assert index.is_file() and not index.is_symlink()
+    index_digest = hashlib.sha256(index.read_bytes()).hexdigest()
+    def fixture_tree():
+        return {file.relative_to(fixture).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
+                for file in fixture.rglob("*") if file.is_file()
+                and ".git" not in file.relative_to(fixture).parts}
+    if scenario == "git-create-native":
+        for action in (["config","--local","user.name","Fixture"], ["config","--local","user.email","fixture@example.invalid"],
+                       ["branch","mrk-switch-fixture","HEAD"]):
+            assert run(git+action, env=env, timeout=15).returncode==0
+        original = fixture_tree()
+        original_head = run(git+["rev-parse","HEAD"], env=env, timeout=15).stdout
+        assert re.fullmatch(r"[0-9a-f]{40}\n",original_head)
+    else:
+        sys.path.insert(0, str(Path("src").resolve(strict=True)))
+        from mobile_release.config_payloads import prepare_edit_ignore
+        from mobile_release.initialization_targets import prepare_input
+        draft = json.loads((fixture/"release/mobile-release.json").read_bytes())
+        plan = prepare_input(draft, "Apdelrahman1911/mobile-release-kit", protected)
+        expected_bytes = {path:(prepare_edit_ignore((fixture/".gitignore").read_bytes())[0] if index==1
+                                else plan.desired(index)) for index,path in enumerate(plan.paths)}
     env_key = "MRK_CURRENT_INITIALIZATION_PROJECT" if scenario == "initialization-native" else "MRK_CURRENT_GIT_PROJECT"
     plan = plistlib.loads(bound.read_bytes())
     target = plan["MRKNormalAppUITests"]
@@ -94,7 +117,31 @@ def exercise():
     result["reportedLaunchStages"] = re.findall(r"(?m)^MRK_NORMAL_PROJECT_LAUNCH_STAGE=([a-z-]{1,24})$", text)[:32]
     result["observedStages"] = re.findall(r"(?m)^MRK_NORMAL_PROJECT_STAGE=([a-z0-9-]{1,70});result=(started|passed|failed)", text)[:100]
     result["explicitTestCasePassed"] = bool(re.search(r"(?m)^Test Case .*" + method + r"\]' passed ", text))
-    result["passed"] = checked.returncode == 0 and result["explicitTestCasePassed"]
+    result["originalGitIndexPreserved"] = index.is_file() and hashlib.sha256(index.read_bytes()).hexdigest()==index_digest
+    if scenario == "git-create-native":
+        refs = dict(line.split(" ",1) for line in
+                    run(git+["for-each-ref","--format=%(refname) %(objectname)"],env=env,timeout=15).stdout.splitlines())
+        tip = original_head.strip()
+        result["originalRefsPreserved"] = refs.get("refs/heads/main")==refs.get("refs/heads/mrk-switch-fixture")==tip
+        result["exactCreatedBranch"] = refs=={f"refs/heads/{name}":tip for name in
+                                             ("main","mrk-switch-fixture","mrk-created-fixture")}
+        result["originalProjectFilesPreserved"] = original == fixture_tree()
+        result["workingTreeClean"] = run(git+["status","--porcelain=v1"],env=env,timeout=15).stdout==""
+        result["checkoutStayedMain"] = run(git+["symbolic-ref","HEAD"],env=env,timeout=15).stdout=="refs/heads/main\n"
+        invariant = all(result[key] for key in ("originalRefsPreserved","originalProjectFilesPreserved",
+                        "workingTreeClean","checkoutStayedMain","exactCreatedBranch"))
+    else:
+        def observed(relative):
+            file = fixture/relative
+            if file.is_symlink() or not file.is_file():
+                return None
+            value = file.read_bytes()
+            if relative==".github/workflows/mobile-preflight.yml":
+                value = value.removesuffix(b"\n# Preserved disposable customization.\n")
+            return value
+        invariant = all(observed(relative)==body for relative,body in expected_bytes.items())
+        result["exactPinnedConfigCallersMetadataAndIgnore"] = invariant
+    result["passed"] = checked.returncode == 0 and result["explicitTestCasePassed"] and result["originalGitIndexPreserved"] and invariant
 
 
 try:
