@@ -310,6 +310,46 @@ def interrupted_version_fixture(work, env, result):
     return verify
 
 
+def git_init_fixture(work, env, result):
+    owned = tempfile.TemporaryDirectory(prefix="mrk-normal-project-", dir="/private/tmp", delete=False)
+    directory = Path(owned.name)
+    assert directory.parent == Path("/private/tmp") and directory.resolve(strict=True) == directory
+    os.chown(directory, -1, os.getgid())
+    project = directory / "project"
+    shutil.copytree(work / "MRK Verification Android", project, ignore=shutil.ignore_patterns(".git"))
+    assert not (project / ".git").exists()
+    originals = tree_inventory(project)
+    root_names = {entry.name for entry in project.iterdir()}
+    env["TEST_RUNNER_MRK_BATCH_GIT_INIT_PROJECT"] = str(project)
+
+    def verify():
+        local = project / ".git"
+        after = {name: row for name, row in tree_inventory(project).items() if not name.startswith(".git/")}
+        result["originalUntrackedFilesPreserved"] = after == originals
+        result["onlyExactEmptyGitMetadataCreated"] = (
+            local.is_dir() and not local.is_symlink()
+            and {entry.name for entry in project.iterdir()} == root_names | {".git"}
+            and {entry.relative_to(local).as_posix() for entry in local.rglob("*")} ==
+                {"HEAD", "config", "objects", "objects/info", "objects/pack", "refs", "refs/heads", "refs/tags"}
+            and (local / "HEAD").read_bytes() == b"ref: refs/heads/main\n"
+        )
+        if result["onlyExactEmptyGitMetadataCreated"]:
+            raw = subprocess.check_output(
+                ["/usr/bin/git", "--no-optional-locks", "-C", str(project), "config", "--local", "--null", "--list"],
+                env=env, timeout=15,
+            )
+            settings = dict(row.split(b"\n", 1) for row in raw.split(b"\0") if row)
+            required = {b"core.repositoryformatversion": b"0", b"core.bare": b"false", b"core.logallrefupdates": b"true"}
+            allowed = set(required) | {b"core.filemode", b"core.ignorecase", b"core.precomposeunicode"}
+            result["onlyExactEmptyGitMetadataCreated"] = (
+                set(settings) <= allowed and all(settings.get(key) == value for key, value in required.items())
+            )
+        result["passed"] = (result["passed"] and result["originalUntrackedFilesPreserved"]
+                            and result["onlyExactEmptyGitMetadataCreated"])
+        owned.cleanup()
+    return verify
+
+
 def git_write_fixture(work, env, result):
     owned, project = normalized_project(work)
     git = ["/usr/bin/git", "--no-optional-locks", "-C", str(project)]
@@ -332,12 +372,19 @@ def git_write_fixture(work, env, result):
     assert read("status", "--porcelain=v1") == b"" and expected_tip != initial_tip
     tracked = read("ls-files", "-z").decode().rstrip("\x00").split("\x00")
     initial_files = {name: (project / name).read_bytes() for name in tracked}
+    initial_index = (project / ".git/index").read_bytes()
     expected_files = {**initial_files, version: expected_new}
     env["TEST_RUNNER_MRK_BATCH_GIT_WRITE_PROJECT"] = str(project)
 
     def verify():
         observed_refs = dict(row.split(maxsplit=1) for row in read("for-each-ref",
                              "--format=%(refname) %(objectname)", "refs/heads").splitlines())
+        result["originalBranchAndIndexPreservedIfUnchanged"] = (
+            read("symbolic-ref", "HEAD") == b"refs/heads/main\n"
+            and observed_refs == {b"refs/heads/main": initial_tip, b"refs/heads/mrk-switch-fixture": expected_tip}
+            and (project / ".git/index").read_bytes() == initial_index
+            and {name: (project / name).read_bytes() for name in tracked} == initial_files
+        )
         result["exactCurrentAndBranchReferences"] = (
             read("symbolic-ref", "HEAD") == b"refs/heads/mrk-switch-fixture\n"
             and observed_refs == {b"refs/heads/mrk-switch-fixture": expected_tip,

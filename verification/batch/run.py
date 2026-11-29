@@ -11,7 +11,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from fixtures import (artifact_fixture, git_fixture, git_index_commit_fixture, git_write_fixture, ignored_rule_fixture, initialization_fixture,
+from fixtures import (artifact_fixture, git_fixture, git_index_commit_fixture, git_init_fixture, git_write_fixture, ignored_rule_fixture, initialization_fixture,
                       interrupted_version_fixture, listing_fixture, rollback_fixture, workspace_fixture)
 
 GROUPS = {
@@ -36,14 +36,15 @@ GROUPS = {
         ("offline", "testQualificationSavedOfflineOriginal", ["T05"]),
         ("idle-recovery", "testQualificationIdleRecoveryOriginal", ["R02", "R05"]),
         ("cli-grant", "testCurrentGuidedWorkspaceAndCli", ["C02", "C03", "C04"]),
-        ("cli-prepare", "testCurrentManualVersionPrepare", ["C14"]),
         ("local-git", "testQualificationOriginalLocalGitRead", ["G01", "G05"]),
+        ("git-init", "testQualifiedEmptyLocalRepository", ["G05"]),
         ("git-writes", "testBatchedLocalGitWrites", ["G06"]),
         ("git-index-commit", "testBatchedGitIndexAndCommit", ["G02", "G04"]),
         ("workflow-refusal", "testSyntheticProjectManagedWorkflowRefusal", ["G13", "G14"]),
         ("artifact-inspection", "testCurrentArtifactByteInspection", ["T14"]),
         ("saved-release-evidence", "testSyntheticProjectSavedReleaseEvidence", ["T14", "T15"]),
         ("version-recovery", "testBatchedSavedVersionRecovery", ["R01"]),
+        ("cli-prepare", "testCurrentManualVersionPrepare", ["C14"]),
     ],
     "mobile-builds": [
         ("tools", "testQualificationXcodeDiagnostics", ["T01", "T04"]),
@@ -63,6 +64,7 @@ FIXTURES = {
     "config-rollback": rollback_fixture,
     "listing-copy": listing_fixture,
     "local-git": git_fixture,
+    "git-init": git_init_fixture,
     "git-writes": git_write_fixture,
     "git-index-commit": git_index_commit_fixture,
     "initialization-pins": initialization_fixture,
@@ -72,8 +74,8 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
-    "workspace": {"metadata-title", "listing-copy", "initialization-pins", "initialization"},
-    "local-operations": {"menus", "guidance", "inventory", "offline"},
+    "workspace": {"picker", "config-save", "config-rollback", "listing-copy", "initialization"},
+    "local-operations": {"menus", "local-git", "git-init", "git-writes", "git-index-commit", "artifact-inspection", "saved-release-evidence", "cli-prepare"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "vault-discard": {"vault-discard"},
     "isolated-vault": {"vault-records"},
@@ -142,6 +144,7 @@ def bounded_trace(content, method, returncode):
             r"(?m)^MRK_NORMAL_CLI_VERSION=cut=(status|projects|version-edit-prepare|version-edit-status|version-edit-cancel);exit=(\d{1,3});kind=([a-z-]{1,32});phase=([a-z-]{1,12});error=([a-z_]{1,24})$",
             content,
         )[:24],
+        "nativeVersionReasons": re.findall(r"(?m)^MRK_BATCH_VERSION_REASON=([a-z_]{1,24})$", content)[:8],
         "prepareMilestones": re.findall(
             r"(?m)^MRK_QUALIFIED_VERSION_MILESTONE=phase=([a-z-]{1,12});native=(true|false);checkout=(true|false);proposal=(true|false)$",
             content,
