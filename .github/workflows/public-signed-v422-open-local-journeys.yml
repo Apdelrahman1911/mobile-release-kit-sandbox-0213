@@ -11,7 +11,7 @@ permissions:
   attestations: read
 
 concurrency:
-  group: macos-release-ui-40cb526bab5fa275cf1cfa87240af809ec421e7c-v422-picker-stock-ui-supplement-readback-open-local-journeys-original-config-apply
+  group: macos-release-ui-40cb526bab5fa275cf1cfa87240af809ec421e7c-v422-picker-stock-ui-supplement-readback-open-local-journeys-full-navigation
   cancel-in-progress: false
 
 jobs:
@@ -26,7 +26,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        suite: [config-apply]
+        suite: [full-navigation]
     env:
       MRK_UI_SUITE: ${{ matrix.suite }}
     steps:
@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           overlay=sandbox-test-source/verification/v422-open-local-journeys.py
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '60a0916545ebe325527d45ea99a6008e8c88f44596ec5928a75856efcb650f8c' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == 'b37c56693acb551b528c27899b1505f16a400c6749df0367349dcb0edcfb9e3d' ]]
           cp "$overlay" desktop/tools/macos_release_ui.py
       - name: Bind assets and attestations and install the exact signed DMG
         env:

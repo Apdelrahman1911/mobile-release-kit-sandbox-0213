@@ -71,6 +71,8 @@ SUITE_SCENARIOS = {
                                  "cancel-original-config-save-confirmation", "interrupt-owned-webcontent-with-review"},
     "config-apply": {"native-console-admission", "bound-native-project-selection",
                      "cancel-original-config-save-confirmation", "apply-original-reviewed-config-and-readback"},
+    "full-navigation": {"native-console-admission", "bound-native-project-selection",
+                         *NAVIGATION_SCENARIOS, "original-navigation-custody-and-ordinary-quit"},
 }
 METADATA_TITLE = Path("public/store/android/en-US/title.txt")
 
@@ -1217,6 +1219,63 @@ def observe(work, action, media, suite):
         need(file_roster(project) == original, "native-review-cancel-wrote-file")
         ui.qualification_step = "config-review-canceled-and-preserved-files"
 
+    def request_original_native_close(pid):
+        native_close = work / "request-original-close.swift"
+        native_close.write_text("""
+import AppKit
+import ApplicationServices
+import Foundation
+
+guard CommandLine.arguments.count == 2,
+      let pid = Int32(CommandLine.arguments[1]), pid > 1,
+      AXIsProcessTrusted(),
+      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+else { exit(2) }
+let app = AXUIElementCreateApplication(pid)
+var value: AnyObject?
+guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success,
+      let value, CFGetTypeID(value) == AXUIElementGetTypeID()
+else { exit(3) }
+let window = unsafeBitCast(value, to: AXUIElement.self)
+var title: AnyObject?
+var button: AnyObject?
+guard AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title) == .success,
+      title as? String == "Mobile Release Kit",
+      AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button) == .success,
+      let button, CFGetTypeID(button) == AXUIElementGetTypeID(),
+      AXUIElementPerformAction(unsafeBitCast(button, to: AXUIElement.self), kAXPressAction as CFString) == .success
+else { exit(4) }
+print("native-original-close-requested")
+""")
+        close = call("/usr/bin/xcrun", "swift", str(native_close), str(pid), timeout=45, check=False)
+        need(close.returncode == 0 and close.stdout == b"native-original-close-requested\n",
+             "cannot-bind-and-press-original-appkit-close")
+
+    def full_navigation_quit():
+        passed = {key for key in NAVIGATION_SCENARIOS if scenarios.get(key, {}).get("status") == "Passed"}
+        need(passed == set(NAVIGATION_SCENARIOS), "navigation-original-route-roster-incomplete")
+        need(file_roster(project) == original, "navigation-modified-original-files")
+        results["originalFullNavigationFileCustody"] = True
+        pid = ui.payload_pid()
+        ui.qualification_step = "full-navigation-original-native-close"
+        request_original_native_close(pid)
+
+        def process_exited_or_dialog():
+            if call("/bin/ps", "-p", str(pid), "-o", "pid=", check=False).returncode == 1:
+                return "exited"
+            tree = ui.command("tree.snapshot", format="compact", limit=100, force_refresh=True)
+            matches = [node for node in tree["nodes"] if node.get("name") == "Quit and discard unsaved drafts?"]
+            return "confirm" if matches else None
+
+        decision = until(process_exited_or_dialog, 16, "ordinary-native-quit-did-not-settle")
+        if decision == "confirm":
+            click_ready("Quit")
+            until(lambda: call("/bin/ps", "-p", str(pid), "-o", "pid=", check=False).returncode == 1,
+                  25, "ordinary-native-quit-did-not-exit")
+        need(file_roster(project) == original, "ordinary-quit-modified-navigation-fixture")
+        results["originalFullNavigationNormalQuit"] = True
+        ui.qualification_step = "full-navigation-custody-and-original-quit-verified"
+
     def apply_original_reviewed_config():
         need(results.get("originalConfigurationSaveInventory") is True and file_roster(project) == original,
              "original-canceled-configuration-fixture-no-longer-matches")
@@ -1301,38 +1360,9 @@ def observe(work, action, media, suite):
         status = call(str(CLI), "status", "--json", check=False)
         need(status.returncode in {3, 4}, "unsubmitted-document-still-held-cli-authority")
         ui.attach_original_window()
-        native_close = work / "request-original-close.swift"
-        native_close.write_text("""
-import AppKit
-import ApplicationServices
-import Foundation
-
-guard CommandLine.arguments.count == 2,
-      let pid = Int32(CommandLine.arguments[1]), pid > 1,
-      AXIsProcessTrusted(),
-      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
-else { exit(2) }
-let app = AXUIElementCreateApplication(pid)
-var value: AnyObject?
-guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success,
-      let value, CFGetTypeID(value) == AXUIElementGetTypeID()
-else { exit(3) }
-let window = unsafeBitCast(value, to: AXUIElement.self)
-var title: AnyObject?
-var button: AnyObject?
-guard AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title) == .success,
-      title as? String == "Mobile Release Kit",
-      AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button) == .success,
-      let button, CFGetTypeID(button) == AXUIElementGetTypeID(),
-      AXUIElementPerformAction(unsafeBitCast(button, to: AXUIElement.self), kAXPressAction as CFString) == .success
-else { exit(4) }
-print("native-original-close-requested")
-""")
         ui.qualification_step = "webcontent-original-native-close-request"
-        close = call("/usr/bin/xcrun", "swift", str(native_close), str(pid), timeout=45, check=False)
-        results["postCrashNativeCloseExit"] = close.returncode
-        need(close.returncode == 0 and close.stdout == b"native-original-close-requested\n",
-             "cannot-bind-and-press-original-appkit-close")
+        request_original_native_close(pid)
+        results["postCrashNativeCloseExit"] = 0
         ui.qualification_step = "webcontent-original-native-quit-confirmation"
         read_original_label("Quit and discard unsaved drafts?")
         results["postCrashNativeQuitConfirmationSeen"] = True
@@ -1855,6 +1885,18 @@ print("native-original-close-requested")
                 ("apply-original-reviewed-config-and-readback", apply_original_reviewed_config),
             ],
         }
+        if suite == "full-navigation":
+            selected = scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)) \
+                and scenario("bound-native-project-selection", select_project)
+            reachable = list(NAVIGATION_SCENARIOS.items())
+            preferred = {"nav-build-files": 0, "nav-recover-work": 1, "nav-automation": 2}
+            for case, title in sorted(reachable, key=lambda pair: preferred.get(pair[0], 3)):
+                if selected:
+                    scenario(case, lambda title=title: local_route(title))
+                else:
+                    scenarios[case] = dict(status="Blocked", reason="Exact native project selection was not established")
+            scenario("original-navigation-custody-and-ordinary-quit", full_navigation_quit)
+            return 0 if all(row["status"] == "Passed" for row in scenarios.values()) else 1
         if suite in new_journeys:
             selected = scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)) \
                 and scenario("bound-native-project-selection", select_project)
