@@ -12,7 +12,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "batch"))
 sys.path[:0] = [str(Path.cwd() / "src"), str(Path.cwd() / "desktop/tools")]
 from fixtures import initialization_fixture, listing_fixture, tree_inventory
 import macos_release_ui
-from macos_release_ui import APP, UI, need, open_session, until
+from macos_release_ui import APP, PAGE_HEADINGS, UI, need, open_session, until
+
+
+class SignedWorkspace(UI):
+    def page(self, title):
+        self.click(title, category="button", region="Workspace navigation")
+        heading = self.project_name if title == "Overview" and self.project_name else PAGE_HEADINGS[title]
+        self.reveal(heading, category="heading")
 
 
 def original_sheet(ui, title):
@@ -48,7 +55,7 @@ def pick_project(ui, project):
         ui.page("Overview")
     ui.click("Open another project folder" if ui.project_name else "Choose project folder", category="button")
     choose_native_path(ui, "Choose a mobile project folder", project)
-    ui.node(project.name, category="heading")
+    ui.reveal(project.name, category="heading")
     ui.project_name = project.name
 
 
@@ -81,72 +88,80 @@ def menu(ui, label, choice):
     ui.click(choice, category="menuitem")
 
 
-def initialize(ui, work, source, result):
+def initialize(ui, work, source, result, finish):
     settings = {"TEST_RUNNER_MRK_NORMAL_UI_APPLICATION_SOURCE": source}
     verify = initialization_fixture(work, settings, result)
+    finish.append((result, verify))
     project = Path(settings["TEST_RUNNER_MRK_CURRENT_INITIALIZATION_PROJECT"])
-    try:
-        pick_project(ui, project)
-        ui.click("Advanced: prepare release files together", category="disclosuretriangle", contains=True)
-        config = project / "release/mobile-release.json"
-        config.replace(project.parent / "original-initialization-config.json")
-        before = tree_inventory(project)
-        ui.edit("Toolkit repository (owner/repo)", "Apdelrahman1911/mobile-release-kit")
-        ui.edit("Full toolkit commit", source)
-        ui.click("Review initialization", category="button")
-        ui.node("Complete local file plan", category="heading")
-        ui.image("initialization-original-review")
-        need(tree_inventory(project) == before, "project-changed-before-initialization-consent")
-        result["untouchedBeforeConsent"] = True
-        ui.click("I reviewed the complete plan above and confirm these local file creations and ignore additions.",
-                 category="checkbox")
-        ui.node("Initialize project", category="button", actionable=True, enabled=True)
-        result["consentEnabledOriginalAction"] = True
-        ui.click("Initialize project", category="button")
-        until(lambda: config.is_file() and (project / ".github/workflows/mobile-preflight.yml").is_file(),
-              50, "initialized-files-did-not-appear")
-        ui.node("Initialization confirmed.", contains=True)
-        result["passed"] = True
-        ui.image("initialization-original-result")
-    finally:
-        verify()
+    pick_project(ui, project)
+    ui.click("Advanced: prepare release files together", category="disclosuretriangle", contains=True)
+    config = project / "release/mobile-release.json"
+    config.replace(project.parent / "original-initialization-config.json")
+    before = tree_inventory(project)
+    ui.edit("Toolkit repository (owner/repo)", "Apdelrahman1911/mobile-release-kit")
+    ui.edit("Full toolkit commit", source)
+    ui.click("Review initialization", category="button")
+    ui.node("Complete local file plan", category="heading")
+    ui.image("initialization-original-review")
+    need(tree_inventory(project) == before, "project-changed-before-initialization-consent")
+    result["untouchedBeforeConsent"] = True
+    ui.click("I reviewed the complete plan above and confirm these local file creations and ignore additions.",
+             category="checkbox")
+    ui.node("Initialize project", category="button", actionable=True, enabled=True)
+    result["consentEnabledOriginalAction"] = True
+    ui.click("Initialize project", category="button")
+    until(lambda: config.is_file() and (project / ".github/workflows/mobile-preflight.yml").is_file(),
+          50, "initialized-files-did-not-appear")
+    result["configurationAndPreflightCallerPresent"] = True
+    from mobile_release.initialization_targets import prepare_input
+    baseline = json.loads((project.parent / "original-initialization-config.json").read_bytes())
+    plan = prepare_input(baseline, "Apdelrahman1911/mobile-release-kit", source)
+    # Preserve digest observations for the seven fixed public targets only.
+    after = tree_inventory(project)
+    result["plannedFileReadback"] = {
+        path: {"actual": after[path][2] if path in after else None,
+               "matches": (path in after and (path == ".gitignore" or
+                           after[path][2] == hashlib.sha256(plan.desired(index)).hexdigest()))}
+        for index, path in enumerate(plan.paths)
+    }
+    ui.reveal("Initialization confirmed.", contains=True)
+    result["passed"] = True
+    ui.image("initialization-original-result")
 
 
-def listing(ui, work, result):
+def listing(ui, work, result, finish):
     settings = {}
     verify = listing_fixture(work, settings, result)
+    finish.append((result, verify))
     project = Path(settings["TEST_RUNNER_MRK_CURRENT_LISTING_PROJECT"])
     destination = project / settings["TEST_RUNNER_MRK_CURRENT_LISTING_TARGET"]
     original = project.parent / "listing-source/لقطة.png"
-    try:
-        pick_project(ui, project)
-        ui.page("Store listing")
-        menu(ui, "Listing platform", "Android / Google Play")
-        menu(ui, "Listing language / locale", "fr-FR")
-        menu(ui, "Image slot / Apple device size", "Phone screenshots")
-        pick_image(ui)
-        need(not destination.exists(), "cancel-wrote-listing-image")
-        result["pickerCancelledWithoutCopy"] = True
-        pick_image(ui, original)
-        ui.click("Review exact copy choices", category="button")
-        ui.node(destination.relative_to(project).as_posix(), contains=True)
-        ui.image("listing-original-review")
-        need(not destination.exists(), "image-copied-before-consent")
-        result["untouchedBeforeConsent"] = True
-        ui.click("I reviewed every destination, replacement and final order.", category="checkbox", contains=True)
-        ui.node("Confirm local image copy", category="button", actionable=True, enabled=True)
-        result["consentEnabledOriginalAction"] = True
-        ui.click("Confirm local image copy", category="button")
-        until(destination.is_file, 35, "reviewed-image-did-not-appear")
-        ui.node("Reviewed public images copied locally", category="heading")
-        data = destination.read_bytes()
-        need(data[:8] == b"\x89PNG\r\n\x1a\n" and data[16:24] == b"\x00\x00\x048\x00\x00\x07\x80",
-             "listing-output-format-or-dimensions")
-        result["png1080x1920"] = True
-        result["passed"] = True
-        ui.image("listing-original-result")
-    finally:
-        verify()
+    pick_project(ui, project)
+    ui.page("Store listing")
+    menu(ui, "Listing platform", "Android / Google Play")
+    menu(ui, "Listing language / locale", "fr-FR")
+    menu(ui, "Image slot / Apple device size", "Phone screenshots")
+    pick_image(ui)
+    need(not destination.exists(), "cancel-wrote-listing-image")
+    result["pickerCancelledWithoutCopy"] = True
+    pick_image(ui, original)
+    ui.click("Review exact copy choices", category="button")
+    ui.node(destination.relative_to(project).as_posix(), contains=True)
+    ui.image("listing-original-review")
+    need(not destination.exists(), "image-copied-before-consent")
+    result["untouchedBeforeConsent"] = True
+    ui.click("I reviewed every destination, replacement and final order.", category="checkbox", contains=True)
+    ui.node("Confirm local image copy", category="button", actionable=True, enabled=True)
+    result["consentEnabledOriginalAction"] = True
+    ui.click("Confirm local image copy", category="button")
+    until(destination.is_file, 35, "reviewed-image-did-not-appear")
+    ui.reveal("Reviewed public images copied locally", category="heading")
+    data = destination.read_bytes()
+    need(data[:8] == b"\x89PNG\r\n\x1a\n" and data[16:24] == b"\x00\x00\x048\x00\x00\x07\x80",
+         "listing-output-format-or-dimensions")
+    result["png1080x1920"] = True
+    result["passed"] = True
+    ui.image("listing-original-result")
 
 
 def cli_version(ui, work, result):
@@ -247,6 +262,7 @@ def main(work, action, mode):
     need(revision == "8d1fdc28f271bcc12778255d803723ab76a0c033", "unexpected-ui-test-actions-release")
     macos_release_ui.UI_TEST_ACTION_REVISION = revision
     receipt = {"identity": identity, "driverRevision": revision, "cases": {}}
+    finish = []
     connection = None
     client = None
     ui = None
@@ -274,7 +290,7 @@ def main(work, action, mode):
     try:
         connection, client = open_session(work, action)
         capabilities = json.loads(client.fetch("/v2/capabilities"))
-        ui = UI(client, evidence, capabilities["screen"])
+        ui = SignedWorkspace(client, evidence, capabilities["screen"])
         ui.local_network_decision(capabilities)
         receipt["originalWindow"] = ui.attach_original_window()
         save()
@@ -282,12 +298,18 @@ def main(work, action, mode):
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
         else:
-            record("initialization", lambda result: initialize(ui, work, source, result))
+            record("initialization", lambda result: initialize(ui, work, source, result, finish))
+            record("listing-copy", lambda result: listing(ui, work, result, finish))
             record("cli-version-prepare-save", lambda result: cli_version(ui, work, result))
-            record("listing-copy", lambda result: listing(ui, work, result))
     except Exception as error:
         receipt["setupFailure"] = f"{type(error).__name__}: {str(error)[:250]}"
     finally:
+        for result, verify in finish:
+            try:
+                verify()
+            except Exception as error:
+                result["passed"] = False
+                result["fixtureReadbackFailure"] = type(error).__name__
         save()
         if client:
             client.close()

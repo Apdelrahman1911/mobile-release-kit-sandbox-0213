@@ -41,10 +41,10 @@ def branch_mutations(ui, work, result, choose_project, menu):
 
     def reload():
         ui.click("Refresh changes", category="button", region=changes)
-        ui.node("Local Git read finished", category="heading")
+        ui.reveal("Local Git read finished", category="heading")
         ui.node("Read local branches", category="button", enabled=True, region=changes)
         ui.click("Read local branches", category="button", region=changes)
-        ui.node(target, contains=True, region=changes)
+        ui.reveal(target, category="statictext", region=changes)
 
     def review(button, action, region=None):
         ui.click(button, category="button", region=region)
@@ -55,11 +55,11 @@ def branch_mutations(ui, work, result, choose_project, menu):
         ui.click(checkbox, category="checkbox", contains=True)
         ui.node(action, category="button", enabled=True, actionable=True)
         ui.click(action, category="button")
-        ui.node(outcome, category="heading")
+        ui.reveal(outcome, category="heading")
 
     try:
         go_git()
-        ui.click("Local branches", contains=True, region=changes)
+        ui.click("Local branches", category="disclosuretriangle", contains=True, region=changes)
         reload()
         check_original()
         result["refsReadWithoutChanges"] = True
@@ -68,7 +68,7 @@ def branch_mutations(ui, work, result, choose_project, menu):
         need(modified != original_bytes, "fixture-staging-version-unchanged")
         version.write_bytes(modified)
         ui.click("Refresh changes", category="button", region=changes)
-        ui.node("Local Git read finished", category="heading")
+        ui.reveal("Local Git read finished", category="heading")
         ui.click("Select public/version.properties", category="checkbox", region=changes)
         review("Review files to stage", "Stage these files", changes)
         ui.click("Close review, keep draft", category="button", region=changes)
@@ -82,7 +82,7 @@ def branch_mutations(ui, work, result, choose_project, menu):
              "staged-index-content-differs")
         result["exactStage"] = True
         ui.click("Refresh changes", category="button", region=changes)
-        ui.node("Local Git read finished", category="heading")
+        ui.reveal("Local Git read finished", category="heading")
         _, unstage = ui.node("Review files to unstage", category="button", region=changes)
         if not unstage["enabled"]:
             ui.click("Select public/version.properties", category="checkbox", region=changes)
