@@ -26,7 +26,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        suite: [malformed-draft, recovery-results, project-draft-switch, active-and-session]
+        suite: [config-review-webcontent]
     env:
       MRK_UI_SUITE: ${{ matrix.suite }}
     steps:
@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           overlay=sandbox-test-source/verification/v422-open-local-journeys.py
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '03fd58a4997cda9cf74c057de4d5cc0fc0e6942d36b1bf790a24c846554f685e' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == 'eac06afc7d8a7e1db3decaa60d7364cb4656b87073ec7dfd07e62349e37b8bc8' ]]
           cp "$overlay" desktop/tools/macos_release_ui.py
       - name: Bind assets and attestations and install the exact signed DMG
         env:

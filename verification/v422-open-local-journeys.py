@@ -65,6 +65,8 @@ SUITE_SCENARIOS = {
                              "independent-original-project-config-drafts"},
     "active-and-session": {"native-console-admission", "bound-native-project-selection",
                            "bounded-active-original-navigation", "memory-session-cancel-and-discard"},
+    "config-review-webcontent": {"native-console-admission", "bound-native-project-selection",
+                                 "cancel-original-config-save-confirmation", "interrupt-owned-webcontent-with-review"},
 }
 METADATA_TITLE = Path("public/store/android/en-US/title.txt")
 
@@ -214,6 +216,9 @@ def install(media, work, suite):
         (project / "public/first-listing").mkdir()
         (secondary / "public/second-listing").mkdir()
         (secondary / VERSION_FILE).write_bytes(b"VERSION_NAME=2.1.0\nBUILD_NUMBER=41\n")
+    if suite == "config-review-webcontent":
+        (project / "public/store").mkdir()
+        (project / "public/reviewed-listing").mkdir()
     if suite in {"android-text-fields", "ios-text-fields"}:
         for name, content in metadata_fixture(suite).items():
             leaf = project / name
@@ -1181,6 +1186,100 @@ def observe(work, action, media, suite):
              "memory-session-left-persistent-state-or-project-writes")
         ui.qualification_step = "memory-session-canceled-and-discarded-without-persistence"
 
+    def config_save_cancel():
+        ui.qualification_step = "config-review-prepare-exact-metadata-root"
+        local_route("Project settings")
+        click_ready("Project defaults", region="Configuration groups", contains=True)
+        field = "Store metadata folder"
+        dialog = "Choose an existing metadata directory inside the project"
+        original_wait(field, role="textfield", value="public/store", contains=True)
+        click_ready("Browse existing " + field)
+        ui.node(dialog, contains=True)
+        ui.enter_native_folder(project / "public/reviewed-listing", dialog)
+        original_wait(field, role="textfield", value="public/reviewed-listing", contains=True)
+        ui.qualification_step = "config-review-original-preparation"
+        click_ready("Review & save…")
+        region = "Review and save project settings"
+        read_original_label("Exact native destination inventory", region=region)
+        for leaf in ("release/mobile-release.json", ".gitignore"):
+            read_original_label(leaf, region=region)
+        need(file_roster(project) == original, "native-review-wrote-file-before-confirmation")
+        results["originalConfigurationSaveInventory"] = True
+        ui.qualification_step = "config-review-cancel-original-modal"
+        click_ready("Apply reviewed save", region=region)
+        original_present("Apply this configuration save?", role="heading")
+        click_ready("Keep reviewing", region="Apply this configuration save?")
+        read_original_label("Exact native destination inventory", region=region)
+        need(file_roster(project) == original, "native-review-cancel-wrote-file")
+        ui.qualification_step = "config-review-canceled-and-preserved-files"
+
+    def interrupt_owned_review_document():
+        need(results.get("originalConfigurationSaveInventory") is True,
+             "exact-native-configuration-inventory-unverified")
+        ui.qualification_step = "webcontent-reopen-original-config-confirmation"
+        click_ready("Apply reviewed save", region="Review and save project settings")
+        original_present("Apply this configuration save?", role="heading")
+        need(file_roster(project) == original, "unsubmitted-config-modal-wrote-files")
+        need(os.environ.get("GITHUB_ACTIONS") == "true" and os.getuid() != 0
+             and Path.home() == Path("/Users/runner")
+             and work.is_relative_to(Path(os.environ["RUNNER_TEMP"])), "refuse-signal-outside-disposable-runner")
+        pid = ui.payload_pid()
+        worker_pattern = re.compile(
+            r"^/System/Library/Frameworks/WebKit\.framework/Versions/[A-Za-z]+/XPCServices/"
+            r"com\.apple\.WebKit\.WebContent(\.EnhancedSecurity)?\.xpc/Contents/MacOS/"
+            r"com\.apple\.WebKit\.WebContent(\.EnhancedSecurity)?$")
+
+        def owned_renderer():
+            rows = call("/bin/ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "uid=", "-o", "comm=").stdout.decode()
+            bindings = []
+            for row in rows.splitlines():
+                words = row.strip().split(None, 3)
+                if len(words) != 4:
+                    continue
+                child, parent, uid, path = words
+                if int(uid) != os.getuid() or not worker_pattern.fullmatch(path):
+                    continue
+                child_pid = int(child)
+                if child_pid <= 1 or child_pid == pid:
+                    continue
+                if int(parent) == pid:
+                    bindings.append(child_pid)
+                    continue
+                response = call("/usr/bin/sudo", "-n", "/bin/launchctl", "procinfo", child,
+                                timeout=5, check=False)
+                if response.returncode == 0 and re.findall(
+                        r"(?im)^\s*responsible\s+(?:process\s+)?pid\s*[:=]\s*([0-9]+)\b",
+                        response.stdout.decode(errors="replace")) == [str(pid)]:
+                    bindings.append(child_pid)
+            return bindings
+
+        ui.qualification_step = "webcontent-bind-one-original-app-worker"
+        workers = owned_renderer()
+        if len(workers) != 1:
+            raise Blocked("The disposable runner did not identify one original Apple WebContent worker")
+        need(ui.payload_pid() == pid and owned_renderer() == workers, "original-renderer-binding-changed")
+        child, = workers
+        ui.qualification_step = "webcontent-interrupt-only-bound-worker"
+        call("/bin/kill", "-KILL", str(child))
+        until(lambda: call("/bin/ps", "-p", str(child), "-o", "pid=", check=False).returncode == 1,
+              12, "owned-webcontent-did-not-exit")
+        need(ui.payload_pid() == pid and file_roster(project) == original,
+             "webcontent-interruption-affected-payload-or-project-files")
+        results["ownedWebContentInterruptedWithConfigModal"] = True
+        ui.qualification_step = "webcontent-observe-authority-and-safe-relaunch"
+        status = call(str(CLI), "status", "--json", check=False)
+        need(status.returncode in {3, 4}, "unsubmitted-document-still-held-cli-authority")
+        ui.attach_original_window()
+        ui.keys("command", "q")
+        until(lambda: call("/bin/ps", "-p", str(pid), "-o", "pid=", check=False).returncode == 1,
+              14, "original-app-did-not-quit-after-owned-webcontent-loss")
+        call("/usr/bin/open", "-a", str(APP))
+        ui.reopened_payload_pid(pid)
+        ui.attach_original_window()
+        original_present("Get your app ready.", role="heading")
+        need(file_roster(project) == original, "webcontent-relaunch-changed-project-files")
+        ui.qualification_step = "webcontent-original-signed-app-restored-without-apply"
+
     def load_locale(platform, language):
         region = "Configured public locale text"
         selector = ui.selector("Language", category="popupbutton", region=region)
@@ -1676,6 +1775,10 @@ def observe(work, action, media, suite):
             "active-and-session": [
                 ("bounded-active-original-navigation", original_active_navigation),
                 ("memory-session-cancel-and-discard", memory_session_discards),
+            ],
+            "config-review-webcontent": [
+                ("cancel-original-config-save-confirmation", config_save_cancel),
+                ("interrupt-owned-webcontent-with-review", interrupt_owned_review_document),
             ],
         }
         if suite in new_journeys:
