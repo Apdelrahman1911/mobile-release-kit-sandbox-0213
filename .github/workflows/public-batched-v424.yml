@@ -76,7 +76,7 @@ jobs:
         run: |
           set -euo pipefail
           overlay=sandbox-test-source/verification/ui-v424/observer.py
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '482d7c87d102870156e09041535e8e44f2379c459fbfdff046e5d0b882c78857' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '68fec58e11bfe32201cd64230233f9c970cce7e9039c78da99e24d2e19cb7053' ]]
           cp "$overlay" desktop/tools/macos_release_ui.py
       - name: Bind assets and attestations and install the exact signed DMG
         env:
@@ -93,6 +93,11 @@ jobs:
           media="$RUNNER_TEMP/signed-ui-media"
           printf 'MRK_UI_WORK=%s\n' "$work" >> "$GITHUB_ENV"
           mkdir "$work/evidence"
+          observer_sha256="$(shasum -a 256 desktop/tools/macos_release_ui.py | cut -d' ' -f1)"
+          expected_observer_sha256=68fec58e11bfe32201cd64230233f9c970cce7e9039c78da99e24d2e19cb7053
+          [[ "$observer_sha256" == "$expected_observer_sha256" ]]
+          jq -n --arg source "$GITHUB_SHA" --arg digest "$observer_sha256" \
+            '{harnessCommit:$source,observerSha256:$digest}' > "$work/evidence/HARNESS.json"
           python -I -B desktop/tools/macos_release_media.py verify "$media" \
             --source "$RELEASE_SOURCE" --tree "$RELEASE_TREE" \
             --build-run "$BUILD_RUN" --carrier-run "$CARRIER_RUN"
@@ -186,5 +191,6 @@ jobs:
             ${{ env.MRK_UI_WORK }}/evidence/SCENARIO-SUMMARY.json
             ${{ env.MRK_UI_WORK }}/evidence/INSTALLED.json
             ${{ env.MRK_UI_WORK }}/evidence/trace.jsonl
+            ${{ env.MRK_UI_WORK }}/evidence/HARNESS.json
           if-no-files-found: error
           retention-days: 30
