@@ -23,6 +23,7 @@ GROUPS = {
         ("config-rollback", "testQualificationOriginalConfigurationRollback", ["W12", "R02"]),
         ("switch-drafts", "testQualifiedWorkspaceDrafts", ["W07", "W08"]),
         ("new-draft", "testQualifiedWorkspaceStartDraft", ["W09"]),
+        ("project-paths", "testSyntheticProjectPathFields", ["W06", "W13", "M01"]),
         ("metadata-title", "testBatchedAndroidTitleSave", ["M02"]),
         ("listing-copy", "testCurrentListingImageCopy", ["M04"]),
         ("initialization-pins", "testQualifiedInitializationInvalidPins", ["W10"]),
@@ -33,6 +34,7 @@ GROUPS = {
         ("guidance", "testQualifiedCurrentGuidance", ["W03", "W17"]),
         ("inventory", "testQualificationInstallationInventory", ["I16"]),
         ("offline", "testQualificationSavedOfflineOriginal", ["T05"]),
+        ("idle-recovery", "testQualificationIdleRecoveryOriginal", ["R02", "R05"]),
         ("cli-grant", "testCurrentGuidedWorkspaceAndCli", ["C02", "C03", "C04"]),
         ("cli-prepare", "testCurrentManualVersionPrepare", ["C14"]),
         ("local-git", "testQualificationOriginalLocalGitRead", ["G01", "G05"]),
@@ -48,9 +50,10 @@ GROUPS = {
         ("ios-archive", "testSyntheticProjectUnsignedIOSArchive", ["T09"]),
         ("android-sources", "testSyntheticProjectAndroidSourceSelection", ["T02"]),
     ],
-    "isolated-vault": [
-        ("idle-recovery", "testQualificationIdleRecoveryOriginal", ["R02", "R05"]),
+    "vault-discard": [
         ("vault-discard", "testQualifiedVaultDiscardReadback", ["V01", "V02"]),
+    ],
+    "isolated-vault": [
         ("vault-records", "testQualifiedVaultRecordReadback", ["V01", "V02", "V03", "V04", "V08"]),
     ],
 }
@@ -69,11 +72,11 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
-    "workspace": {"switch-drafts", "new-draft", "metadata-title", "listing-copy", "initialization-pins", "initialization"},
-    "local-operations": {"cli-grant", "cli-prepare", "local-git", "git-writes", "git-index-commit",
-                         "artifact-inspection", "saved-release-evidence"},
+    "workspace": {"picker", "config-save", "config-rollback", "listing-copy", "initialization"},
+    "local-operations": {"git-writes", "artifact-inspection", "version-recovery"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
-    "isolated-vault": {"idle-recovery", "vault-discard", "vault-records"},
+    "vault-discard": {"vault-discard"},
+    "isolated-vault": {"vault-records"},
 }
 
 SYNC_FAILURES = {
