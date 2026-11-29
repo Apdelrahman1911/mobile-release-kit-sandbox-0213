@@ -167,6 +167,30 @@ def install(media, work, suite):
         installed = dict(sourceCommit=release["sourceCommit"], packageSha256=expected["sha256"],
                          packageVersion=release["packageVersion"], nativeSignaturesVerified=True)
         (work / "evidence/INSTALLED.json").write_text(json.dumps(installed, indent=2) + "\n")
+        call("/usr/bin/codesign", "--verify", "--strict", str(CLI))
+        version = call(str(CLI), "--version").stdout.decode().strip()
+        raw = call(str(CLI), "capabilities", "--json").stdout
+        need(version == "mrk application-observation protocol 1" and 0 < len(raw) <= 65536, "installed-cli-identification")
+        capability = json.loads(raw)
+        def command_groups(node):
+            if isinstance(node, dict):
+                if isinstance(node.get("commands"), list):
+                    yield node["commands"]
+                for entry in node.values():
+                    yield from command_groups(entry)
+            elif isinstance(node, list):
+                for entry in node:
+                    yield from command_groups(entry)
+        groups = list(command_groups(capability))
+        entries = [row if isinstance(row, str) else row["command"] for group in groups for row in group]
+        need(capability["scope"] == "compiled-interface" and capability["runtimeChecked"] is False
+             and capability["supportsDirectMutationCommands"] is False and len(groups) == 27,
+             "installed-compiled-cli-roster")
+        catalogue = dict(sourceCommit=manifest["sourceCommit"], installPackageSha256=expected["sha256"],
+                         installedCliSha256=file_hash(CLI), nativeSignatureVerified=True, versionOutput=version,
+                         commandGroups=len(groups), advertisedEntries=len(entries), distinctCommands=len(set(entries)),
+                         includesLocalCapabilitiesEntryPoint=True, supportsDirectMutationCommands=False)
+        (work / "evidence/CLI-CATALOGUE.json").write_text(json.dumps(catalogue, indent=2) + "\n")
     finally:
         detached = detach_install_media(mount, work / "evidence")
     need(detached == 0, "installer-mounted-media-still-busy")
@@ -703,12 +727,25 @@ def observe(work, action, media, suite):
         ui.click("Project details & saved observations", category="disclosuretriangle", contains=True)
         try:
             ui.node(str(project), category="statictext")
-        except Exception:
+        except Exception as error:
+            if (getattr(error, "status", None), getattr(error, "code", None)) != (404, "element_not_found"):
+                raise
             try:
-                results["projectReadbackWindow"] = ui.original_window_readback(pid)
+                state = ui.original_window_readback(pid)
             except Exception:
                 results["projectReadbackWindow"] = {"probeUnavailable": True}
-            raise
+                raise error
+            results["projectReadbackWindow"] = state
+            if (not state["nativeOriginalRunning"] or not state["nativeOriginalOnScreen"]
+                    or state["driverOriginalWindowCount"] != 1 or not state["systemAgentInForeground"]
+                    or state["driverRootRole"] not in {"sheet", "dialog"}
+                    or state.get("driverPresentedProjectPicker") or state.get("driverPresentedQuit")):
+                raise error
+            # Ask macOS to focus the exact original window. Do not dismiss the
+            # system sheet, grant permission, restart, or repeat the disclosure action.
+            results["projectOriginalFocusRecovery"] = ui.attach_original_window()
+            need(ui.payload_pid() == pid, "project-original-process-changed-during-focus")
+            ui.node(str(project), category="statictext")
         ui.node("org.mrk.fixture", contains=True)
         if check_version:
             ui.click("Edit version & build number", category="disclosuretriangle")
@@ -1192,11 +1229,17 @@ def observe(work, action, media, suite):
                     save()
             return 0 if scenarios.keys() == SUITE_SCENARIOS[suite] and all(row["status"] == "Passed" for row in scenarios.values()) else 1
         if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
+            scenario("cold-runtime-and-cli-denial", startup)
+            scenario("window-layouts", window_layouts)
             scenario("cancel-native-project-picker", cancel_picker)
             selected = scenario("project-picker-and-saved-config", select_project)
-            scenario("cold-runtime-and-cli-denial", startup)
-            for label, page in NAVIGATION_SCENARIOS.items():
-                scenario(label, lambda page=page: ui.page(page))
+            if selected:
+                for label, page in NAVIGATION_SCENARIOS.items():
+                    scenario(label, lambda page=page: ui.page(page))
+            else:
+                for label in NAVIGATION_SCENARIOS:
+                    scenarios[label] = dict(status="Blocked", reason="Original selected-project readback did not complete")
+                save()
             if selected:
                 scenario("cli-grant-and-revoke", permission_lifecycle)
                 scenario("git-local-diff-and-no-side-effects", git_observation)
@@ -1204,7 +1247,6 @@ def observe(work, action, media, suite):
                 scenarios["cli-grant-and-revoke"] = dict(status="Blocked", reason="Fixture project selection failed")
                 scenarios["version-cancel-save-quit-reopen"] = dict(status="Blocked", reason="Fixture project selection failed")
                 scenarios["git-local-diff-and-no-side-effects"] = dict(status="Blocked", reason="Fixture project selection failed")
-            scenario("window-layouts", window_layouts)
             if selected:
                 scenario("version-cancel-save-quit-reopen", versions)
         else:
