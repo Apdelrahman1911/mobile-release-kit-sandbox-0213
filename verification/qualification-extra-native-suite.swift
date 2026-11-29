@@ -6654,10 +6654,20 @@ final class NormalAppUITests: XCTestCase {
         try require(value == title || heading.label == title, "bound page heading differs")
     }
 
-    @MainActor private func freshNavigate(_ button: String, heading: String, in renderer: XCUIElement) throws {
+    @MainActor private func freshNavigate(_ button: String, heading: String, window: XCUIElement, renderer: XCUIElement) throws {
         let nav = try waitElement(named(renderer, "Workspace navigation"), in: renderer, timeout: 14)
         let original = try waitElement(nav.buttons.matching(identifier: button), in: nav, enabled: true, timeout: 12)
+        let whole = window.frame
+        try require(!whole.isEmpty && whole.width >= 450 && whole.height >= 400, "original window lacks the bounded sidebar viewport")
+        let point = window.coordinate(withNormalizedOffset: CGVector(dx: 47 / whole.width, dy: 0.71))
+        for delta in [-560.0, -560.0, -560.0, 560.0, 560.0, 560.0] {
+            try checkOriginalOwners()
+            if original.isHittable { break }
+            try require(window.frame == whole && window.isHittable, "original sidebar window changed during reveal")
+            point.scroll(byDeltaX: 0, deltaY: CGFloat(delta))
+        }
         try checkOriginalOwners()
+        try require(original.isHittable, "original sidebar item did not become hit-testable")
         original.click()
         try freshExactHeading(heading, in: renderer)
         try checkOriginalOwners()
@@ -6681,7 +6691,7 @@ final class NormalAppUITests: XCTestCase {
         ]
         for (id, control, heading) in routes {
             try stage("fresh-nav-" + id) {
-                try freshNavigate(control, heading: heading, in: renderer)
+                try freshNavigate(control, heading: heading, window: window, renderer: renderer)
                 try fixture.assertUnchanged()
             }
         }
@@ -6694,6 +6704,10 @@ final class NormalAppUITests: XCTestCase {
     }
 
     @MainActor func testQualificationFreshReviewedConfigurationApply() throws {
+        projectRequireDiagnosticMethod = .guidedWorkspace
+        projectRequireDiagnosticEmitted = false
+        projectNavigationDiagnosticPhases.removeAll()
+        defer { projectRequireDiagnosticMethod = nil }
         let (app, window, renderer) = try qualificationShellLaunch()
         let fixture = try qualificationOpenFixture(window, renderer)
         @MainActor func defaults() throws {
@@ -6704,7 +6718,7 @@ final class NormalAppUITests: XCTestCase {
             try freshExactHeading("3. Review the project defaults", in: renderer)
         }
         try stage("fresh-config-draft-and-custody") {
-            try freshNavigate("Project settings", heading: "Set up your project", in: renderer)
+            try freshNavigate("Project settings", heading: "Set up your project", window: window, renderer: renderer)
             try defaults()
             let candidate = try field(renderer, "Candidate branch")
             try require(candidate.value as? String == "main", "saved candidate branch differs")
@@ -6730,9 +6744,13 @@ final class NormalAppUITests: XCTestCase {
             try fixture.accept("config")
         }
         try stage("fresh-config-independent-reload") {
-            try freshNavigate("Overview", heading: URL(fileURLWithPath: fixture.projectPath).lastPathComponent, in: renderer)
+            try freshNavigate("Overview", heading: URL(fileURLWithPath: fixture.projectPath).lastPathComponent, window: window, renderer: renderer)
             try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
-            try freshNavigate("Project settings", heading: "Set up your project", in: renderer)
+            try press(renderer, "Read project settings again", renderer: renderer, timeout: 20)
+            _ = try waitElement(renderer.buttons.matching(identifier: "Read project settings again"),
+                                in: renderer, enabled: true, timeout: 24, failures: Self.guidedWorkspaceFailures)
+            try qualificationProjectReadback(fixture.projectPath, renderer: renderer)
+            try freshNavigate("Project settings", heading: "Set up your project", window: window, renderer: renderer)
             try defaults()
             let original = try field(renderer, "Candidate branch")
             try require(original.value as? String == "qa-candidate", "saved branch readback differed")

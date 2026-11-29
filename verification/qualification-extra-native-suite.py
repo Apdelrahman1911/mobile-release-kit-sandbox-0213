@@ -76,6 +76,12 @@ def exercise():
                    "-maximum-test-execution-time-allowance", allowance], env=env, timeout=int(allowance) + 280)
     text = checked.stdout + "\n" + checked.stderr
     result["xctestReturn"] = checked.returncode
+    known_refusals = {"unable to scroll": "xctest-scroll", "no hittable point": "xctest-hit-test",
+                      "unavailable main window": "original-window", "original case or stage deadline": "bound-deadline",
+                      "window is not usable": "window-not-usable", "original sidebar item did not become": "sidebar-out-of-view",
+                      "native service is unavailable": "native-service-unavailable", "app did not enter the foreground": "foreground-admission"}
+    lowered = text.lower()
+    result["boundedRefusalClasses"] = sorted({label for match, label in known_refusals.items() if match in lowered})
     result["failureSourceLines"] = sorted({int(n) for n in re.findall(r"NormalAppUITests\.swift:(\d{1,5}):\s+(?:error|failed)", text)})[:12]
     result["terminalPrepareFacts"] = re.findall(r"(?m)^MRK_QUALIFIED_VERSION_TERMINAL=(effect=(?:not-started|unchanged|rolled-back|committed|none);journal=(?:not-created|clean|recovery-required|none);original=(?:true|false);checkout=(?:true|false);proposal=(?:true|false);cancelled=(?:true|false);submitted=(?:true|false);unchanged=true)$", text)[:1]
     result["boundedWaitCoordinates"] = re.findall(r"(?m)^MRK_NORMAL_WAIT=v1;line=(\d{1,5});waiter=(completed|timed-out|other);matches=([0-5]);failures=([0-5]);nonAtomic=1$", text)[:15]

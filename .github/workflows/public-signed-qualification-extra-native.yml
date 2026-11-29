@@ -1,4 +1,4 @@
-name: Exact signed Desktop fresh XCTest navigation and explicit configuration Apply
+name: Exact signed Desktop native sidebar reveal and exact configuration readback
 on:
   push:
     branches: [verify/exact-0213-feature-coverage]
@@ -84,7 +84,7 @@ jobs:
           test -z "${GH_TOKEN:-}"
           file=desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
           overlay=../sandbox/verification/qualification-extra-native-suite.swift
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '3ec3c9e0ece31e2051a865c20cf2f43c2341d5978bcddc1f399fc15cd20057bc' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == 'ae111d44f57b6fdf1fb99570ee2a2d794ee30507d88f2b0d1cb0fb0f1960619f' ]]
           cp "$overlay" "$file"
           [[ $(git diff --name-only) == "$file" ]]
           git diff --check
