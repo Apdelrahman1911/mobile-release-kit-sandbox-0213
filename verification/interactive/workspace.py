@@ -133,7 +133,8 @@ def initialize(ui, work, source, result, finish):
     ui.image("initialization-original-review")
     need(tree_inventory(project) == before, "project-changed-before-initialization-consent")
     result["untouchedBeforeConsent"] = True
-    ui.check_review_box("I reviewed the complete plan above and confirm these local file creations and ignore additions.")
+    consent = "I reviewed the complete plan above and confirm these local file creations and ignore additions."
+    ui.check_review_box(consent)
     ui.reveal("Initialize project", category="button", actionable=True, enabled=True)
     result["consentEnabledOriginalAction"] = True
     ui.click("Initialize project", category="button")
@@ -167,8 +168,31 @@ def initialize(ui, work, source, result, finish):
     result["pinnedToolkitSchema"] = saved.get("$schema") == expected.get("$schema")
     ui.observe_label("Initialization confirmed.", contains=True)
     result["confirmedByInstalledApp"] = True
-    result["passed"] = True
+    detailed = result["plannedFileReadback"]
+    need(result["sameParsedConfiguration"] and result["pinnedToolkitSchema"] and
+         all(entry["matches"] for path, entry in detailed.items() if path != "release/mobile-release.json"),
+         "desktop-initialization-content-differs-from-plan")
     ui.image("initialization-original-result")
+
+    baseline = tree_inventory(project)
+    ui.click("Review initialization", category="button")
+    ui.observe_label("Complete local file plan", role="heading")
+    ui.check_review_box(consent)
+    ui.click("Initialize project", category="button")
+    ui.observe_label("All target files already matched and were preserved.", contains=True)
+    need(tree_inventory(project) == baseline, "repeat-initialization-changed-reviewed-files")
+    result["idempotentNoChanges"] = True
+    ui.image("initialization-idempotent")
+
+    external = project / ".github/workflows/mobile-preflight.yml"
+    external.write_bytes(external.read_bytes() + b"\n# Preserved disposable customization.\n")
+    customized = tree_inventory(project)
+    ui.click("Review initialization", category="button")
+    ui.observe_label("Existing targets differ — nothing overwritten", role="heading")
+    need(tree_inventory(project) == customized, "customized-workflow-was-modified")
+    result["customizedCallerRefusedWithoutMutation"] = True
+    result["passed"] = True
+    ui.image("initialization-customized-refusal")
 
 
 def listing(ui, work, result, finish):
@@ -205,8 +229,17 @@ def listing(ui, work, result, finish):
     need(data[:8] == b"\x89PNG\r\n\x1a\n" and data[16:24] == b"\x00\x00\x048\x00\x00\x07\x80",
          "listing-output-format-or-dimensions")
     result["png1080x1920"] = True
-    result["passed"] = True
+    result["copiedSourceSha256"] = hashlib.sha256(data).hexdigest()
+    need(data == original.read_bytes(), "reviewed-copy-bytes-differ-from-source")
     ui.image("listing-original-result")
+
+    expected = tree_inventory(project)
+    pick_image(ui, original)
+    ui.observe_label("Identical bytes are always preserved; no replacement is needed.", contains=True)
+    ui.click("Cancel / close original review", category="button")
+    need(tree_inventory(project) == expected, "identical-image-selection-modified-project")
+    result["identicalImagePreserved"] = True
+    result["passed"] = True
 
 
 def cli_version(ui, work, result):
@@ -343,8 +376,13 @@ def main(work, action, mode):
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
         else:
-            record("initialization", lambda result: initialize(ui, work, source, result, finish))
             record("listing-copy", lambda result: listing(ui, work, result, finish))
+            if not receipt["cases"]["listing-copy"]["passed"]:
+                cancel = ui.command("element.find", selector={"label": "Cancel / close original review",
+                                                              "role": "button", "enabled": True})
+                if len(cancel["nodes"]) == 1:
+                    ui.click("Cancel / close original review", category="button")
+            record("initialization", lambda result: initialize(ui, work, source, result, finish))
             record("cli-version-prepare-save", lambda result: cli_version(ui, work, result))
     except Exception as error:
         receipt["setupFailure"] = f"{type(error).__name__}: {str(error)[:250]}"

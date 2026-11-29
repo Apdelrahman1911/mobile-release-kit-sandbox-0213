@@ -275,8 +275,13 @@ def initialization_fixture(work, env, result):
                                                                for path, value in expected.items())
         result["onlyReviewedTargetsChanged"] = {key: value for key, value in after.items()
                                                 if key not in expected} == unchanged
-        result["passed"] = result["passed"] and result["exactPinnedConfigCallersMetadataAndIgnore"] \
-            and result["onlyReviewedTargetsChanged"]
+        exact_applied_plan = result["exactPinnedConfigCallersMetadataAndIgnore"]
+        if result.get("sameParsedConfiguration") and result.get("pinnedToolkitSchema"):
+            # The interactive review compares the exact JSON fields. Formatting
+            # may differ, and every other target still requires exact bytes.
+            exact_applied_plan = all(bytes_at(path) == value for path, value in expected.items()
+                                     if path != "release/mobile-release.json")
+        result["passed"] = result["passed"] and exact_applied_plan and result["onlyReviewedTargetsChanged"]
         owned.cleanup()
     return verify
 
