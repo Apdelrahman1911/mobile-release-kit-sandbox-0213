@@ -915,6 +915,11 @@ def observe(work, action, media, suite):
                 return any(label in (row["name"], row["text"]) for row in rows if row["visible"])
             until(observed, 45, "vault-state-" + label)
 
+        def click_original(label, region=None):
+            selector = ui.selector(label, category="button", region=region)
+            available = ui.command("element.wait", selector=selector, state="enabled", timeout_ms=12000)
+            ui.click_observed(label, available, selector, region=region)
+
         need(not os.path.lexists(vault), "existing-vault-is-outside-test-scope")
         facts = results["vaultLifecycle"] = {}
         ui.qualification_step = "vault-original-settings"
@@ -927,34 +932,41 @@ def observe(work, action, media, suite):
         ui.click_observed("original vault storage control", available, selector, region=storage)
         ui.qualification_step = "vault-uninitialized-readback"
         await_status("Encrypted vault · uninitialized")
-        ui.click("Review vault initialization…", category="button")
+        click_original("Review vault initialization…")
         await_status("Create a new encrypted vault?")
         assert_no_header()
-        ui.click("Discard review", category="button", region="Explicit private-input review")
+        facts["initializationReviewDidNotWriteHeader"] = True
+        ui.qualification_step = "vault-discard-original-review"
+        click_original("Discard review", region="Explicit private-input review")
+        ui.qualification_step = "vault-discard-original-settlement"
         await_status("Storage closed")
         ui.node("discard", category="statictext", region="Private-input operation action")
         ui.node("known", category="statictext", region="Private-input operation settlement")
         assert_no_header()
         facts["cancelDidNotInitialize"] = True
-        ui.click("Open encrypted vault", category="button")
+        ui.qualification_step = "vault-confirm-new-empty-profile"
+        click_original("Open encrypted vault", region=storage)
         await_status("Encrypted vault · uninitialized")
-        ui.click("Review vault initialization…", category="button")
-        ui.click("Create encrypted vault", category="button", region="Explicit private-input review")
+        click_original("Review vault initialization…")
+        click_original("Create encrypted vault", region="Explicit private-input review")
         await_status("Encrypted vault · unlocked")
         initial = read_vault_state()
         facts["createdOwnedEmptyVault"] = True
-        ui.click("Lock vault…", category="button")
-        ui.click("Go back", category="button", region="Confirm private-input lock")
+        ui.qualification_step = "vault-cancel-original-lock"
+        click_original("Lock vault…")
+        click_original("Go back", region="Confirm private-input lock")
         await_status("Encrypted vault · unlocked")
         need(read_vault_state() == initial, "cancelled-lock-changed-vault")
-        ui.click("Lock vault…", category="button")
-        ui.click("Lock vault", category="button", region="Confirm private-input lock")
+        ui.qualification_step = "vault-confirm-lock"
+        click_original("Lock vault…")
+        click_original("Lock vault", region="Confirm private-input lock")
         await_status("Storage closed")
         need(read_vault_state() == initial, "lock-changed-vault-identity")
         facts["lockPreservedExactVault"] = True
-        ui.click("Open encrypted vault", category="button")
+        ui.qualification_step = "vault-reopen-unlock-same-custody"
+        click_original("Open encrypted vault", region=storage)
         await_status("Encrypted vault · locked")
-        ui.click("Unlock vault", category="button")
+        click_original("Unlock vault")
         await_status("Encrypted vault · unlocked")
         need(read_vault_state() == initial and all(file_hash(project / path) == digest for path, digest in original.items()),
              "reopen-changed-synthetic-vault-or-project")
