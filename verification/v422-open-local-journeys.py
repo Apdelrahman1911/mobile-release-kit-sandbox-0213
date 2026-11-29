@@ -59,6 +59,10 @@ SUITE_SCENARIOS = {
     "android-text-fields": {"native-console-admission", "bound-native-project-selection",
                             "android-original-descriptions", "android-other-locale-invalid-utf8"},
     "ios-text-fields": {"native-console-admission", "bound-native-project-selection", "ios-original-fields"},
+    "malformed-draft": {"native-console-admission", "bound-native-project-selection",
+                        "first-project-invalid-configuration"},
+    "project-draft-switch": {"native-console-admission", "bound-native-project-selection",
+                             "independent-original-project-config-drafts"},
 }
 METADATA_TITLE = Path("public/store/android/en-US/title.txt")
 
@@ -198,6 +202,16 @@ def install(media, work, suite):
         secondary = work / "MRK Verification Malformed"
         shutil.copytree(FIXTURE, secondary)
         (secondary / CONFIG_FILE).write_bytes(b'{"schemaVersion":1,"android":')
+    if suite == "malformed-draft":
+        (project / CONFIG_FILE).write_bytes(b'{"schemaVersion":1,"android":')
+    if suite == "project-draft-switch":
+        secondary = work / "MRK Verification Secondary"
+        shutil.copytree(FIXTURE, secondary)
+        for root in (project, secondary):
+            (root / "public/store").mkdir()
+        (project / "public/first-listing").mkdir()
+        (secondary / "public/second-listing").mkdir()
+        (secondary / VERSION_FILE).write_bytes(b"VERSION_NAME=2.1.0\nBUILD_NUMBER=41\n")
     if suite in {"android-text-fields", "ios-text-fields"}:
         for name, content in metadata_fixture(suite).items():
             leaf = project / name
@@ -219,6 +233,7 @@ def fixture_path(work, suite):
         "settings-and-ios": "MRK Verification iOS",
         "ios-text-fields": "MRK Verification iOS Text",
         "new-drafts": "MRK Verification Unconfigured",
+        "malformed-draft": "MRK Verification Malformed",
     }.get(suite, "MRK Verification Android")
     return work / name
 
@@ -501,7 +516,12 @@ class UI:
 
     def pick(self, project, *, cancel=False):
         self.qualification_step = "picker-command"
-        self.click("Choose another project" if self.project_name else "Choose project folder", category="button")
+        if self.project_name:
+            select = self.selector("Open another project folder", category="button")
+            ready = self.command("element.wait", selector=select, state="enabled", timeout_ms=12000)
+            self.click_observed("protected workspace switcher", ready, select, region=None)
+        else:
+            self.click("Choose project folder", category="button")
         self.qualification_step = "picker-native-sheet"
         self.node("Choose a mobile project folder", contains=True)
         if cancel:
@@ -955,6 +975,13 @@ def observe(work, action, media, suite):
                 (path.relative_to(root) for path in root.rglob("*") if path.is_file())
                 if ".git" not in name.parts}
 
+    def local_route(label):
+        selector = ui.selector(label, category="button", region="Workspace navigation")
+        found = ui.command("element.wait", selector=selector, state="enabled", timeout_ms=12000)
+        ui.click_observed(label, found, selector, region="Workspace navigation")
+        heading = ui.project_name if label == "Overview" and ui.project_name else PAGE_HEADINGS[label]
+        original_present(heading, role="heading")
+
     def suggested_draft():
         ui.qualification_step = "new-draft-original-missing-configuration"
         ui.page("Project settings")
@@ -974,27 +1001,29 @@ def observe(work, action, media, suite):
         ui.qualification_step = "new-draft-adopted-with-original-files-unchanged"
 
     def malformed_empty_draft():
-        secondary = work / "MRK Verification Malformed"
-        preserved = file_roster(secondary)
-        ui.qualification_step = "new-draft-select-malformed-original"
-        ui.page("Overview")
-        ui.pick(secondary)
-        ui.page("Project settings")
+        invalid = project
+        if suite == "new-drafts":
+            invalid = work / "MRK Verification Malformed"
+            ui.qualification_step = "new-draft-select-malformed-original"
+            local_route("Overview")
+            ui.pick(invalid)
+        preserved = file_roster(invalid)
+        local_route("Project settings")
         ui.qualification_step = "new-draft-observe-malformed-original"
         original_present("The observed configuration is invalid or unsupported")
-        need(file_roster(secondary) == preserved, "malformed-observation-wrote-files")
+        need(file_roster(invalid) == preserved, "malformed-observation-wrote-files")
         results["originalMalformedConfigRefused"] = True
         ui.qualification_step = "new-draft-start-empty-in-memory"
         click_ready("Start an empty draft")
         original_present("Set up your project in four groups", role="heading")
         original_present("Draft not saved yet")
-        need(file_roster(secondary) == preserved and file_roster(project) == original,
+        need(file_roster(invalid) == preserved and file_roster(project) == original,
              "empty-draft-altered-malformed-or-first-project")
         ui.qualification_step = "new-draft-empty-with-malformed-bytes-preserved"
 
     def idle_build_recovery():
         ui.qualification_step = "local-recovery-open-original-screen"
-        ui.page("Recover work")
+        local_route("Recover work")
         region = "Inspect first, then review what can safely be recovered"
         original_present(region, role="heading")
         ui.qualification_step = "local-recovery-inspect-original-idle-project"
@@ -1007,11 +1036,11 @@ def observe(work, action, media, suite):
 
     def open_nonpublishing_results():
         ui.qualification_step = "local-results-open-build-release"
-        ui.page("Build & release")
+        local_route("Build & release")
         original_present("Build and release your app", role="heading")
         ui.qualification_step = "local-results-open-original-results-tab"
         label = "Results"
-        selector = ui.selector(label, category="tab", region="Release tasks")
+        selector = ui.selector(label, region="Release tasks")
         found = ui.command("element.wait", selector=selector, state="enabled", timeout_ms=12000)
         ui.click_observed(label, found, selector, region="Release tasks")
         original_present("Try the release steps without publishing", role="heading")
@@ -1024,6 +1053,66 @@ def observe(work, action, media, suite):
         original_present("Review history verification", region="Local release history", role="button")
         need(file_roster(project) == original, "history-navigation-changed-project")
         ui.qualification_step = "local-results-original-history-review-without-write"
+
+    def independent_config_drafts():
+        secondary = work / "MRK Verification Secondary"
+        secondary_original = file_roster(secondary)
+        field = "Store metadata folder"
+        dialog = "Choose an existing metadata directory inside the project"
+
+        def settings_root(value):
+            local_route("Project settings")
+            click_ready("Project defaults", region="Configuration groups", contains=True)
+            original_wait(field, role="textfield", value=value, contains=True)
+
+        def select_draft_root(root, relative):
+            settings_root("public/store")
+            click_ready("Browse existing " + field)
+            ui.node(dialog, contains=True)
+            ui.enter_native_folder(root / relative, dialog)
+            original_wait(field, role="textfield", value=relative, contains=True)
+            need(file_roster(project) == original and file_roster(secondary) == secondary_original,
+                 "in-memory-draft-changed-project-files")
+
+        def switch_to(root, last, dirty):
+            label = "Switch project; unsaved configuration, text and version drafts are retained"
+            click_ready(label, role="popupbutton")
+            ui.keys("end" if last else "home")
+            if not last:
+                ui.keys("down")
+            ui.keys("return")
+            value = root.name + (" • unsaved config" if dirty else "")
+            original_wait(label, role="popupbutton", value=value)
+            ui.project_name = root.name
+            local_route("Overview")
+
+        ui.qualification_step = "project-config-draft-first-root"
+        select_draft_root(project, "public/first-listing")
+        ui.qualification_step = "project-config-draft-register-second-root"
+        local_route("Overview")
+        ui.pick(secondary)
+        results["secondOriginalProjectRegistered"] = True
+        ui.qualification_step = "project-config-draft-second-root"
+        select_draft_root(secondary, "public/second-listing")
+        ui.qualification_step = "project-config-draft-return-to-first"
+        switch_to(project, False, True)
+        settings_root("public/first-listing")
+        results["firstDraftRetainedAfterSwitch"] = True
+        ui.qualification_step = "project-config-draft-cancel-and-discard-first"
+        click_ready("Discard draft changes")
+        original_present("Discard this in-memory draft?", role="heading")
+        click_ready("Keep editing")
+        original_wait(field, role="textfield", value="public/first-listing", contains=True)
+        click_ready("Discard draft changes")
+        original_present("Discard this in-memory draft?", role="heading")
+        click_ready("Discard draft")
+        original_wait(field, role="textfield", value="public/store", contains=True)
+        ui.qualification_step = "project-config-draft-second-unchanged-after-first-discard"
+        switch_to(secondary, True, True)
+        settings_root("public/second-listing")
+        need(file_roster(project) == original and file_roster(secondary) == secondary_original,
+             "switch-or-discard-wrote-original-files")
+        ui.qualification_step = "project-config-independent-drafts-and-original-files-preserved"
 
     def load_locale(platform, language):
         region = "Configured public locale text"
@@ -1515,6 +1604,8 @@ def observe(work, action, media, suite):
                     ("privacy_url", "Privacy policy URL"), ("support_url", "Support URL"),
                     ("release_notes", "Public release notes")])),
             ],
+            "malformed-draft": [("first-project-invalid-configuration", malformed_empty_draft)],
+            "project-draft-switch": [("independent-original-project-config-drafts", independent_config_drafts)],
         }
         if suite in new_journeys:
             selected = scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)) \

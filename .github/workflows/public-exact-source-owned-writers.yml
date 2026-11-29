@@ -40,12 +40,12 @@ jobs:
           fixture() {
             group="$1"
             shift
-            env -i PATH=/usr/bin:/bin TMPDIR="$work/$group" PYTHONPATH="$paths" PYTHONNOUSERSITE=1 +              "$python_path" -B -m unittest -v "$@" > "$work/output/$group.log" 2>&1
+            env -i PATH=/usr/bin:/bin TMPDIR="$work/$group" PYTHONPATH="$paths" PYTHONNOUSERSITE=1 "$python_path" -B -m unittest -v "$@" > "$work/output/$group.log" 2>&1
           }
           set +e
           fixture git tests.unit.test_git_repository_init_real
           git_status=$?
-          fixture writers test_configuration_crash_recovery test_configuration_transport_interruption +            test_project_crash_recovery test_github_workflow_recovery tests.unit.test_init_transaction
+          fixture writers test_configuration_crash_recovery test_configuration_transport_interruption test_project_crash_recovery test_github_workflow_recovery tests.unit.test_init_transaction
           writer_status=$?
           set -e
           "$python_path" -I -B - "$work/output" "$git_status" "$writer_status" <<'PY'
