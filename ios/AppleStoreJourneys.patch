@@ -1,3 +1,4 @@
+diff --git a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift b/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
 --- a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
 +++ b/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
 @@ -109,11 +109,11 @@
@@ -50,7 +51,7 @@
          // XCTest's predicate waiter can report timeout even when the original
          // window has one matching sheet. Observe that sheet directly and
          // check the same deadline again after the original AX calls return.
-@@ -6484,6 +6484,423 @@
+@@ -6484,6 +6484,407 @@
          }
      }
  
@@ -113,9 +114,11 @@
 +                try press(storage, "Select file…", renderer: renderer)
 +                try openFile(privateInputs.appendingPathComponent(file))
 +                print("MRK_NORMAL_PROJECT_STAGE=apple-file-selected;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
++                try privateStatus(storage, action: "choose-file", phase: "selected")
++                print("MRK_NORMAL_PROJECT_STAGE=apple-file-admitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +                if file.hasSuffix(".p12") {
-+                    let field = try waitElement(storage.secureTextFields.matching(identifier: "P12 export password"),
-+                                                in: storage, enabled: true)
++                    let field = try waitElement(controls(storage, [.secureTextField], label: "P12 export password", prefix: true),
++                                                in: storage, enabled: true, timeout: 22)
 +                    try reveal(field, in: renderer)
 +                    field.click()
 +                    field.typeText(password)
@@ -124,30 +127,15 @@
 +                let keep = try waitElement(named(storage, "Explicit private-input review"), in: storage)
 +                try press(keep, "Keep for this session", renderer: renderer)
 +                print("MRK_NORMAL_PROJECT_STAGE=apple-explicit-keep-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
-+                try waitGone(keep.buttons.matching(identifier: "Keep for this session").element(boundBy: 0), timeout: 24)
++                try privateStatus(storage, action: "commit")
 +                try press(storage, "Check storage status", renderer: renderer, timeout: 20)
 +                let suffix = file.hasSuffix(".p12") ? "1" : "2"
 +                let expectedRecord = "Private input · " + kind + " · item " + suffix
 +                let intended = storage.descendants(matching: .any).matching(NSPredicate(
 +                    format: "label == %@ OR title == %@", expectedRecord, expectedRecord))
-+                let actions = intended.buttons.matching(identifier: "Review assignment")
-+                    .matching(NSPredicate(format: "enabled == true"))
-+                guard actions.firstMatch.waitForExistence(timeout: try remaining(30)) else {
-+                    for (phrase, code) in [
-+                        ("The session action was not confirmed", "session-action-unconfirmed"),
-+                        ("Context not current", "context-not-current"),
-+                        ("Original operation", "original-operation-visible"),
-+                        ("Kept session records", "kept-records-visible")
-+                    ] {
-+                        let observed = storage.staticTexts.matching(NSPredicate(
-+                            format: "label CONTAINS %@ OR title CONTAINS %@ OR value CONTAINS %@", phrase, phrase, phrase))
-+                        if observed.firstMatch.exists {
-+                            print("MRK_NORMAL_PROJECT_STAGE=apple-\(code);result=failed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
-+                        }
-+                    }
-+                    throw Refusal.condition("the exact credential record did not offer assignment after status readback")
-+                }
-+                let available = try unique(actions, "Apple assignment target is ambiguous")
++                let row = try waitElement(intended, in: storage, timeout: 25, failures: Self.privateInputFailures)
++                let available = try waitElement(row.buttons.matching(identifier: "Review assignment"),
++                                                in: row, enabled: true, timeout: 24, failures: Self.privateInputFailures)
 +                print("MRK_NORMAL_PROJECT_STAGE=apple-kept-record-observed;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +                try reveal(available, in: renderer)
 +                try checkOriginalOwners()
@@ -308,8 +296,11 @@
 +            try goToFolder(sheet, path: key)
 +            try nativeOpen(sheet)
 +            print("MRK_NORMAL_PROJECT_STAGE=apple-file-selected;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
++            try privateStatus(storage, action: "choose-file", phase: "selected")
++            print("MRK_NORMAL_PROJECT_STAGE=apple-file-admitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            for (label, value) in [("App Store Connect key ID", keyId), ("App Store Connect issuer ID", issuerId)] {
-+                let field = try waitElement(storage.secureTextFields.matching(identifier: label), in: storage, enabled: true)
++                let field = try waitElement(controls(storage, [.secureTextField], label: label, prefix: true),
++                                            in: storage, enabled: true, timeout: 22)
 +                try reveal(field, in: renderer)
 +                field.click()
 +                field.typeText(value)
@@ -318,7 +309,7 @@
 +            let keep = try waitElement(named(storage, "Explicit private-input review"), in: storage)
 +            try press(keep, "Keep for this session", renderer: renderer)
 +            print("MRK_NORMAL_PROJECT_STAGE=apple-explicit-keep-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
-+            try waitGone(keep.buttons.matching(identifier: "Keep for this session").element(boundBy: 0), timeout: 24)
++            try privateStatus(storage, action: "commit")
 +            try press(storage, "Check storage status", renderer: renderer, timeout: 20)
 +            let expected = "Private input · App Store Connect API key · item 1"
 +            let row = storage.descendants(matching: .any).matching(NSPredicate(
@@ -426,26 +417,20 @@
 +            try press(panel, "Check connection status", renderer: renderer, timeout: 16)
 +            try expand(panel, prefix: "Advanced: use a personal access token", renderer: renderer)
 +            print("MRK_NORMAL_PROJECT_STAGE=github-token-disclosure-open;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
-+            let candidates = panel.secureTextFields
-+            guard candidates.firstMatch.waitForExistence(timeout: try remaining(24)) else {
-+                for (message, state) in [
-+                    ("Current connection help is unavailable", "help-not-current"),
-+                    ("Token entry is unavailable", "token-entry-unavailable"),
-+                    ("Enter your app repository above", "repository-not-bound"),
-+                    ("Finish or check the original connection", "connection-retained"),
-+                    ("Token connection unavailable", "unavailable-token-action")
-+                ] where contains(message).firstMatch.exists {
-+                    print("MRK_NORMAL_PROJECT_STAGE=github-\(state);result=failed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
-+                }
-+                throw Refusal.condition("the exact private GitHub token field was not available")
-+            }
-+            let tokenField = try waitElement(candidates, in: panel, enabled: true, timeout: 18)
++            let submit = try waitElement(panel.buttons.matching(identifier: "Connect for read-only observations"),
++                                         in: panel, enabled: true, timeout: 32,
++                                         failures: ["Token entry is unavailable", "Current connection help is unavailable"])
++            print("MRK_NORMAL_PROJECT_STAGE=github-native-entry-enabled;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
++            let candidates = controls(panel, [.secureTextField], label: "Advanced session-only", prefix: true)
++            let tokenField = try waitElement(candidates, in: panel, enabled: true, timeout: 22)
 +            try reveal(tokenField, in: renderer)
 +            try checkOriginalOwners()
 +            print("MRK_NORMAL_PROJECT_STAGE=github-private-field-ready;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            tokenField.click()
 +            tokenField.typeText(token)
-+            try press(panel, "Connect for read-only observations", renderer: renderer, timeout: 22)
++            try reveal(submit, in: renderer)
++            try checkOriginalOwners()
++            submit.click()
 +            print("MRK_NORMAL_PROJECT_STAGE=github-read-only-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            let connection = contains("Connected for read-only checks")
 +            try require(connection.firstMatch.waitForExistence(timeout: try remaining(60)),
@@ -474,7 +459,7 @@
      @MainActor func testCurrentGuidedWorkspaceAndCli() throws {
          projectRequireDiagnosticMethod = .guidedWorkspace
          defer { projectRequireDiagnosticMethod = nil }
-@@ -8809,7 +9226,7 @@
+@@ -8809,7 +9210,7 @@
          defer { packagedRequireDiagnosticActive = false }
          continueAfterFailure = false
          executionTimeAllowance = 900
