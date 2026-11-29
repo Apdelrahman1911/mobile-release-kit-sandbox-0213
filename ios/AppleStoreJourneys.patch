@@ -50,7 +50,7 @@
          // XCTest's predicate waiter can report timeout even when the original
          // window has one matching sheet. Observe that sheet directly and
          // check the same deadline again after the original AX calls return.
-@@ -6484,6 +6484,379 @@
+@@ -6484,6 +6484,403 @@
          }
      }
  
@@ -126,16 +126,29 @@
 +                print("MRK_NORMAL_PROJECT_STAGE=apple-explicit-keep-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +                try waitGone(keep.buttons.matching(identifier: "Keep for this session").element(boundBy: 0), timeout: 24)
 +                try press(storage, "Check storage status", renderer: renderer, timeout: 20)
-+                let displayName = kind + " · item "
-+                let kept = storage.staticTexts.matching(NSPredicate(
-+                    format: "label BEGINSWITH %@ OR value BEGINSWITH %@ OR title BEGINSWITH %@",
-+                    displayName, displayName, displayName))
-+                try require(kept.element(boundBy: 0).waitForExistence(timeout: try remaining(24)),
-+                            "the kept Apple record never appeared")
++                let suffix = file.hasSuffix(".p12") ? "1" : "2"
++                let expectedRecord = "Private input · " + kind + " · item " + suffix
++                let intended = storage.descendants(matching: .any).matching(NSPredicate(
++                    format: "label == %@ OR title == %@", expectedRecord, expectedRecord))
++                let actions = intended.buttons.matching(identifier: "Review assignment")
++                    .matching(NSPredicate(format: "enabled == true"))
++                guard actions.firstMatch.waitForExistence(timeout: try remaining(30)) else {
++                    for (phrase, code) in [
++                        ("The session action was not confirmed", "session-action-unconfirmed"),
++                        ("Context not current", "context-not-current"),
++                        ("Original operation", "original-operation-visible"),
++                        ("Kept session records", "kept-records-visible")
++                    ] {
++                        let observed = storage.staticTexts.matching(NSPredicate(
++                            format: "label CONTAINS %@ OR title CONTAINS %@ OR value CONTAINS %@", phrase, phrase, phrase))
++                        if observed.firstMatch.exists {
++                            print("MRK_NORMAL_PROJECT_STAGE=apple-\(code);result=failed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
++                        }
++                    }
++                    throw Refusal.condition("the exact credential record did not offer assignment after status readback")
++                }
++                let available = try unique(actions, "Apple assignment target is ambiguous")
 +                print("MRK_NORMAL_PROJECT_STAGE=apple-kept-record-observed;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
-+                let actions = storage.buttons.matching(identifier: "Review assignment").matching(NSPredicate(format: "enabled == true"))
-+                let available = try waitElement(actions, in: storage, enabled: true, timeout: 20)
-+                try require(actions.count == 1, "Apple assignment target is ambiguous")
 +                try reveal(available, in: renderer)
 +                try checkOriginalOwners()
 +                available.click()
@@ -263,8 +276,9 @@
 +            let heading = renderer.staticTexts.matching(NSPredicate(format: "title == %@ OR label == %@", "project", "project"))
 +            try require(heading.element(boundBy: 0).waitForExistence(timeout: try remaining(35)),
 +                        "the selected synthetic project did not reach the dashboard")
-+            try expand(renderer, prefix: "Project details & saved observations", renderer: renderer)
-+            _ = try waitElement(renderer.staticTexts.matching(identifier: project), in: renderer, timeout: 35)
++            try checkOriginalOwners()
++            try require(FileManager.default.fileExists(atPath: project + "/release/mobile-release.json"),
++                        "the exact disposable project fixture is missing")
 +        }
 +        try stage("asc-saved-version") {
 +            try expand(renderer, prefix: "Saved version details", renderer: renderer)
@@ -304,7 +318,17 @@
 +            let keep = try waitElement(named(storage, "Explicit private-input review"), in: storage)
 +            try press(keep, "Keep for this session", renderer: renderer)
 +            print("MRK_NORMAL_PROJECT_STAGE=apple-explicit-keep-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
-+            try press(storage, "Review assignment", renderer: renderer)
++            try waitGone(keep.buttons.matching(identifier: "Keep for this session").element(boundBy: 0), timeout: 24)
++            try press(storage, "Check storage status", renderer: renderer, timeout: 20)
++            let expected = "Private input · App Store Connect API key · item 1"
++            let row = storage.descendants(matching: .any).matching(NSPredicate(
++                format: "label == %@ OR title == %@", expected, expected))
++            let actions = row.buttons.matching(identifier: "Review assignment").matching(NSPredicate(format: "enabled == true"))
++            let action = try waitElement(actions, in: storage, enabled: true, timeout: 30)
++            try reveal(action, in: renderer)
++            try checkOriginalOwners()
++            action.click()
++            print("MRK_NORMAL_PROJECT_STAGE=asc-original-assignment-reviewed;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            let assign = try waitElement(named(storage, "Explicit private-input review"), in: storage)
 +            try press(assign, "Assign to this context", renderer: renderer)
 +            _ = try waitElement(storage.staticTexts.matching(identifier: "Assigned to current submitted context"), in: storage)
@@ -430,7 +454,7 @@
      @MainActor func testCurrentGuidedWorkspaceAndCli() throws {
          projectRequireDiagnosticMethod = .guidedWorkspace
          defer { projectRequireDiagnosticMethod = nil }
-@@ -8809,7 +9182,7 @@
+@@ -8809,7 +9206,7 @@
          defer { packagedRequireDiagnosticActive = false }
          continueAfterFailure = false
          executionTimeAllowance = 900
