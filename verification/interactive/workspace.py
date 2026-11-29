@@ -239,6 +239,14 @@ def listing(ui, work, result, finish):
     ui.click("Cancel / close original review", category="button")
     need(tree_inventory(project) == expected, "identical-image-selection-modified-project")
     result["identicalImagePreserved"] = True
+
+    invalid = original.with_name("invalid.png")
+    pick_image(ui, invalid)
+    ui.observe_label("image.format", contains=True)
+    ui.observe_label("Needs correction", contains=True)
+    need(tree_inventory(project) == expected, "invalid-image-changed-project")
+    result["invalidImageRefusedWithoutMutation"] = True
+    ui.image("listing-invalid-image-refusal")
     result["passed"] = True
 
 
@@ -375,6 +383,8 @@ def main(work, action, mode):
         if mode == "git":
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
+        elif mode == "listing":
+            record("listing-copy", lambda result: listing(ui, work, result, finish))
         else:
             record("listing-copy", lambda result: listing(ui, work, result, finish))
             if not receipt["cases"]["listing-copy"]["passed"]:
@@ -399,7 +409,8 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    return 0 if len(receipt["cases"]) == (1 if mode == "git" else 3) and all(case["passed"] for case in receipt["cases"].values()) else 1
+    wanted = 1 if mode in {"git", "listing"} else 3
+    return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
 if __name__ == "__main__":

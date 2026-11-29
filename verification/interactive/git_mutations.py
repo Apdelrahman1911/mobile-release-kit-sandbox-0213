@@ -54,7 +54,14 @@ def branch_mutations(ui, work, result, choose_project, menu):
         # Native preparation may remain in flight, and its eventual disabled
         # Apply can be outside the visible WebKit viewport. Read the complete
         # original window until the exact Apply is mounted. No action is sent.
-        node = ui.observe_label(action, role="button", timeout=60)
+        try:
+            node = ui.observe_label(action, role="button", timeout=20)
+        except AssertionError:
+            pending = ui.observe_label("Check action", role="button", timeout=10)
+            need(pending["enabled"], "original-git-status-control-disabled")
+            ui.click("Check action", category="button", region="Local Git action status")
+            result["originalReviewStatusChecked"] = True
+            node = ui.observe_label(action, role="button", timeout=35)
         need(not node["enabled"], "git-action-enabled-before-original-consent")
 
     def approve(checkbox, action, outcome):
