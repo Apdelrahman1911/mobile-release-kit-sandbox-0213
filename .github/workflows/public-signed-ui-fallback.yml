@@ -1,0 +1,171 @@
+name: Signed workspace acceptance using UI Test Actions
+on:
+  push:
+    branches: [verify/batched-0213-feature-coverage]
+    paths: ['.github/workflows/public-signed-ui-fallback.yml', 'verification/interactive/**']
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+jobs:
+  workspace:
+    if: >-
+      github.repository_id == '1474053971' && github.actor == 'Apdelrahman1911' &&
+      github.event.repository.private == false && github.event_name == 'push' &&
+      github.ref == 'refs/heads/verify/batched-0213-feature-coverage'
+    runs-on: macos-26
+    timeout-minutes: 32
+    steps:
+      - name: Require an empty hosted Apple Silicon console
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RUNNER_KIND" == github-hosted && "$RUNNER_ARCH" == ARM64 && $(uname -m) == arm64 ]]
+          [[ $(sw_vers -productVersion) == 26.* && $(id -un) == runner && $(id -u) != 0 ]]
+          [[ ! -e "/Applications/Mobile Release Kit.app" && ! -e "/Library/Application Support/MobileReleaseKit" ]]
+          [[ ! -e "$HOME/Library/Application Support/dev.mobile-release-kit.desktop" ]]
+          work=$(mktemp -d "$RUNNER_TEMP/mrk-native-batch.XXXXXXXX")
+          printf 'MRK_BATCH_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: sandbox
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.14.7'
+      - name: Validate the exact candidate and native harness pins
+        id: binding
+        working-directory: sandbox/verification/batch
+        run: |
+          python3 -I -B - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+
+          data = json.loads(Path("candidate.json").read_bytes())
+          fields = {"sourceCommit": r"[0-9a-f]{40}", "sourceTree": r"[0-9a-f]{40}",
+                    "buildRun": r"[1-9][0-9]{5,19}", "carrierRun": r"[1-9][0-9]{5,19}",
+                    "carrierAttempt": r"[1-9][0-9]{0,4}", "nativeHarnessBase": r"[0-9a-f]{40}",
+                    "nativeOverlaySha256": r"[0-9a-f]{64}", "batchScope": r"extension|full"}
+          if set(data) != set(fields) or not all(isinstance(data[k], str) and re.fullmatch(v, data[k])
+                                                 for k, v in fields.items()):
+              raise SystemExit("Invalid candidate binding")
+          if hashlib.sha256(Path("NativeJourneys.patch").read_bytes()).hexdigest() != data["nativeOverlaySha256"]:
+              raise SystemExit("Unexpected native overlay")
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
+              for name, value in data.items():
+                  print(f"{name}={value}", file=out)
+              print(f"artifact=macos-release-frozen-{data['sourceCommit']}-{data['carrierRun']}-{data['carrierAttempt']}",
+                    file=out)
+          PY
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: ${{ steps.binding.outputs.sourceCommit }}
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ui-test-actions/ui-test-actions
+          ref: ba613cfd496c4bac706ce012fa6f0672e6cb7890 # v4.2.4
+          path: ui-action-source
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: ${{ steps.binding.outputs.carrierRun }}
+          name: ${{ steps.binding.outputs.artifact }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/exact-batch-media
+      - name: Verify signed media provenance
+        working-directory: product
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MRK_SOURCE: ${{ steps.binding.outputs.sourceCommit }}
+          MRK_TREE: ${{ steps.binding.outputs.sourceTree }}
+          MRK_BUILD: ${{ steps.binding.outputs.buildRun }}
+          MRK_CARRIER: ${{ steps.binding.outputs.carrierRun }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$MRK_SOURCE" && $(git rev-parse 'HEAD^{tree}') == "$MRK_TREE" ]]
+          media="$RUNNER_TEMP/exact-batch-media"
+          python3 -I -B desktop/tools/macos_release_media.py verify "$media" \
+            --source "$MRK_SOURCE" --tree "$MRK_TREE" --build-run "$MRK_BUILD" --carrier-run "$MRK_CARRIER"
+          for asset in "$media"/*; do
+            gh attestation verify "$asset" --repo Apdelrahman1911/mobile-release-kit \
+              --source-ref refs/heads/main --source-digest "$MRK_SOURCE" --deny-self-hosted-runners \
+              --signer-workflow Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-macos-installed.yml
+          done
+
+      - name: Install and verify the bound signed app
+        working-directory: product
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -z "${GH_TOKEN:-}" && -z "${GITHUB_TOKEN:-}" ]]
+          printf 'MRK_UI_WORK=%s\n' "$MRK_BATCH_WORK" >> "$GITHUB_ENV"
+          mkdir "$MRK_BATCH_WORK/evidence"
+          python -I -B desktop/tools/macos_release_ui.py install "$RUNNER_TEMP/exact-batch-media" "$MRK_BATCH_WORK" --suite workspace
+      - name: Launch the signed app before connecting the UI driver
+        working-directory: product
+        run: |
+          set -euo pipefail
+          /usr/sbin/screencapture -x "$MRK_UI_WORK/evidence/before-app-launch.png"
+          date -u '+%Y-%m-%dT%H:%M:%SZ' > "$MRK_UI_WORK/evidence/app-launch-at.txt"
+          /usr/bin/open -a '/Applications/Mobile Release Kit.app'
+          payload='[/]MobileReleaseKitPayload\.app/Contents/MacOS/mobile-release-kit-desktop( |$)'
+          for ((second=0; second<20; second++)); do
+            if /usr/bin/pgrep -fq "$payload"; then break; fi
+            sleep 1
+          done
+          /usr/bin/pgrep -fq "$payload"
+          /usr/sbin/screencapture -x "$MRK_UI_WORK/evidence/before-ui-driver.png"
+      - name: Start the same-runner observer with a one-time bearer
+        id: observer
+        working-directory: product
+        run: |
+          set -euo pipefail
+          umask 077
+          python -I -B - <<'PY'
+          import hashlib, json, os, secrets
+          from pathlib import Path
+          work = Path(os.environ['MRK_UI_WORK'])
+          token = secrets.token_hex(32)
+          (work / 'token').write_text(token + '\n')
+          previous = sorted(map(str, Path(os.environ['RUNNER_TEMP']).glob('ui-session-*/connection.json')))
+          (work / 'previous-sessions.json').write_text(json.dumps(previous))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('token-digest=' + hashlib.sha256(token.encode('ascii')).hexdigest() + '\n')
+          PY
+          (
+            set +e
+            python -I -B "$GITHUB_WORKSPACE/sandbox/verification/interactive/workspace.py" "$MRK_UI_WORK" \
+              "$GITHUB_WORKSPACE/ui-action-source"
+            printf '%s\n' "$?" > "$MRK_UI_WORK/observer-status"
+          ) > "$MRK_UI_WORK/evidence/observer.log" 2>&1 &
+      - uses: ui-test-actions/ui-test-actions@ba613cfd496c4bac706ce012fa6f0672e6cb7890 # v4.2.4
+        with:
+          target: macos
+          transport: local
+          token-sha256: ${{ steps.observer.outputs.token-digest }}
+          duration-minutes: '15'
+          startup-timeout-seconds: '180'
+
+      - name: Require both signed workspace outcomes
+        if: ${{ !cancelled() && steps.observer.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          test -f "$MRK_UI_WORK/observer-status"
+          test "$(cat "$MRK_UI_WORK/observer-status")" = 0
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() && env.MRK_UI_WORK != '' }}
+        with:
+          name: installed-workspace-uta-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_UI_WORK }}/evidence
+          if-no-files-found: error
+          retention-days: 14
