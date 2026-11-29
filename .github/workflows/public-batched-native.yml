@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        group: [local-operations]
+        group: [mobile-builds]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:
@@ -126,6 +126,45 @@ jobs:
           cp "$harness/$file" "$file"
           [[ $(git diff --name-only) == "$file" ]]
           git diff --check
+          if [[ "$BATCH_GROUP" == mobile-builds ]]; then
+            # The product resolves the standard full Xcode path. Select the
+            # pinned Apple bundle only on this disposable runner and restore it.
+            selected=/Applications/Xcode.app
+            required=/Applications/Xcode_26.3.app
+            backup="/Applications/.mrk-xcode-original-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            replacement="/Applications/.mrk-xcode-next-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            original_developer=$(/usr/bin/xcode-select -p)
+            [[ -L "$selected" && -d "$required" && ! -L "$required" ]]
+            [[ "$original_developer" =~ ^/Applications/Xcode[A-Za-z0-9._+-]*\.app/Contents/Developer$ ]]
+            [[ ! -e "$backup" && ! -L "$backup" && ! -e "$replacement" && ! -L "$replacement" ]]
+            /usr/bin/codesign --verify --strict --test-requirement='anchor apple and identifier "com.apple.dt.Xcode"' "$required"
+            restore_xcode() {
+              if [[ -L "$backup" ]]; then
+                if [[ -e "$selected" || -L "$selected" ]]; then
+                  [[ -L "$selected" && "$(/usr/bin/readlink "$selected")" == Xcode_26.3.app ]] || return 1
+                fi
+                /usr/bin/sudo -n /bin/mv -h "$backup" "$selected" || return 1
+              fi
+              if [[ -L "$replacement" ]]; then
+                [[ "$(/usr/bin/readlink "$replacement")" == Xcode_26.3.app ]] || return 1
+                /usr/bin/sudo -n /bin/rm "$replacement" || return 1
+              fi
+              /usr/bin/sudo -n /usr/bin/xcode-select --switch "$original_developer"
+            }
+            on_mobile_exit() {
+              result=$?
+              trap - EXIT
+              restore_xcode || exit 1
+              exit "$result"
+            }
+            trap on_mobile_exit EXIT
+            /usr/bin/sudo -n /bin/ln -s Xcode_26.3.app "$replacement"
+            /usr/bin/sudo -n /bin/mv -h "$selected" "$backup"
+            /usr/bin/sudo -n /bin/mv -h "$replacement" "$selected"
+            /usr/bin/sudo -n /usr/bin/xcode-select --switch "$required/Contents/Developer"
+            [[ "$(DEVELOPER_DIR="$selected/Contents/Developer" /usr/bin/xcodebuild -version)" == $'Xcode 26.3\nBuild version 17C529' ]]
+            /usr/bin/xcrun --sdk iphoneos --show-sdk-version
+          fi
           python3 -I -B "$sandbox/run.py" "$sandbox/candidate.json" "$RUNNER_TEMP/exact-batch-media" "$BATCH_GROUP"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: ${{ !cancelled() && env.MRK_BATCH_WORK != '' }}

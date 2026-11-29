@@ -36,6 +36,7 @@ GROUPS = {
         ("offline", "testQualificationSavedOfflineOriginal", ["T05"]),
         ("idle-recovery", "testQualificationIdleRecoveryOriginal", ["R02", "R05"]),
         ("cli-grant", "testCurrentGuidedWorkspaceAndCli", ["C02", "C03", "C04"]),
+        ("cli-prepare", "testCurrentManualVersionPrepare", ["C14"]),
         ("local-git", "testQualificationOriginalLocalGitRead", ["G01", "G05"]),
         ("git-writes", "testBatchedLocalGitWrites", ["G06"]),
         ("git-index-commit", "testBatchedGitIndexAndCommit", ["G02", "G04"]),
@@ -43,7 +44,6 @@ GROUPS = {
         ("artifact-inspection", "testCurrentArtifactByteInspection", ["T14"]),
         ("saved-release-evidence", "testSyntheticProjectSavedReleaseEvidence", ["T14", "T15"]),
         ("version-recovery", "testBatchedSavedVersionRecovery", ["R01"]),
-        ("cli-prepare", "testCurrentManualVersionPrepare", ["C14"]),
     ],
     "mobile-builds": [
         ("tools", "testQualificationXcodeDiagnostics", ["T01", "T04"]),
@@ -73,7 +73,7 @@ FIXTURES = {
 
 EXTENSION_CASES = {
     "workspace": {"picker", "config-save", "config-rollback", "listing-copy", "initialization"},
-    "local-operations": {"cli-grant", "cli-prepare", "local-git", "git-writes", "git-index-commit", "artifact-inspection", "saved-release-evidence"},
+    "local-operations": {"git-writes", "artifact-inspection", "version-recovery"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "vault-discard": {"vault-discard"},
     "isolated-vault": {"vault-records"},
@@ -260,6 +260,16 @@ def main():
     sys.path[:0] = [str(product / "src"), str(product)]
     try:
         check(closed_application(env), "occupied-app-before-install")
+        if opts.group == "mobile-builds":
+            version = run([XCODE, "-version"], env=env, timeout=15)
+            sdk = run(["/usr/bin/xcrun", "--sdk", "iphoneos", "--show-sdk-version"], env=env, timeout=15)
+            summary["verifiedAppleTools"] = {
+                "xcode": version.stdout.splitlines()[:2],
+                "iphoneosSdk": sdk.stdout.strip(),
+            }
+            check(version.returncode == sdk.returncode == 0 and
+                  version.stdout.splitlines() == ["Xcode 26.3", "Build version 17C529"] and
+                  sdk.stdout.strip() == "26.2", "required-apple-toolchain-unavailable")
         summary["installInvocations"] += 1
         install = run([sys.executable, "-I", "-B", "desktop/tools/macos_release_ui.py", "install",
                        str(opts.media), str(work), "--suite", "workspace"], env=env, timeout=260)
