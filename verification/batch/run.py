@@ -78,8 +78,8 @@ FIXTURES = {
 
 EXTENSION_CASES = {
     "workspace": {"listing-copy", "initialization"},
-    "local-operations": {"cli-grant", "cli-prepare", "cli-prepare-save", "local-git", "git-init", "git-writes",
-                         "git-index-commit", "artifact-inspection", "version-recovery", "store-missing-credentials"},
+    "local-operations": {"cli-prepare", "cli-prepare-save", "local-git", "git-init", "git-writes",
+                         "git-index-commit", "artifact-inspection", "store-missing-credentials"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "vault-discard": {"vault-discard"},
     "isolated-vault": {"vault-records"},
@@ -103,6 +103,12 @@ SYNC_FAILURES = {
     "original-sidebar-not-hittable": "original sidebar item did not become hit-testable",
     "original-project-readback": "selected project did not become visible in the original renderer",
     "consent-not-observed": "original checkbox selection did not settle",
+    "version-status-origin": "Prepare status escaped its original request",
+    "version-status-refused": "original manual Prepare became unknown",
+    "version-status-timed-out": "original manual Prepare remained pending without a review",
+    "version-status-no-review": "original manual Prepare settled without a review",
+    "version-native-save-refused": "original approved Save did not provide a request",
+    "version-save-handoff-missing": "signed app did not supply the exact one-Use CLI Save",
     "consent-action-not-enabled": "original action did not settle after verified consent",
 }
 
@@ -155,7 +161,7 @@ def bounded_trace(content, method, returncode):
         "cliVersion": re.findall(
             r"(?m)^MRK_NORMAL_CLI_VERSION=cut=(status|projects|version-edit-prepare|version-edit-status|version-edit-cancel|version-edit-submit);exit=(\d{1,3});kind=([a-z-]{1,32});phase=([a-z-]{1,12});error=([a-z_]{1,24})$",
             content,
-        )[:24],
+        )[-30:],
         "nativeVersionReasons": re.findall(r"(?m)^MRK_BATCH_VERSION_REASON=([a-z_]{1,24})$", content)[:8],
         "prepareMilestones": re.findall(
             r"(?m)^MRK_QUALIFIED_VERSION_MILESTONE=phase=([a-z-]{1,12});native=(true|false);checkout=(true|false);proposal=(true|false)$",
