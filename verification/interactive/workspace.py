@@ -117,7 +117,7 @@ def initialize(ui, work, source, result, finish):
     ui.edit("Toolkit repository (owner/repo)", "Apdelrahman1911/mobile-release-kit")
     ui.edit("Full toolkit commit", source)
     ui.click("Review initialization", category="button")
-    ui.node("Complete local file plan", category="heading")
+    ui.observe_label("Complete local file plan", role="heading")
     ui.image("initialization-original-review")
     need(tree_inventory(project) == before, "project-changed-before-initialization-consent")
     result["untouchedBeforeConsent"] = True
@@ -177,7 +177,10 @@ def listing(ui, work, result, finish):
     result["pickerCancelledWithoutCopy"] = True
     pick_image(ui, original)
     ui.click("Review exact copy choices", category="button")
-    ui.node(destination.relative_to(project).as_posix(), contains=True)
+    relative = destination.relative_to(project).as_posix()
+    # The same destination is deliberately repeated in the review inventory.
+    # It is readback only. No row is selected or used as an action target.
+    ui.observe_label(relative, contains=True)
     ui.image("listing-original-review")
     need(not destination.exists(), "image-copied-before-consent")
     result["untouchedBeforeConsent"] = True
