@@ -7194,24 +7194,30 @@ final class NormalAppUITests: XCTestCase {
         }
         let panel = try waitElement(named(renderer, "Localized screenshot and image import"), in: renderer)
         let destination = URL(fileURLWithPath: project).appendingPathComponent(target)
-        @MainActor func menuChoice(_ label: String, _ value: String, _ shortcut: String) throws {
-            let menu = try waitElement(controls(panel, [.popUpButton, .comboBox], label: label, prefix: true),
-                                       in: panel, enabled: true, timeout: 18)
+        @MainActor func menuChoice(_ label: String, _ value: String) throws {
+            let options = controls(panel, [.popUpButton, .comboBox], label: label, prefix: true)
+            let menu = try waitElement(options, in: panel, enabled: true, timeout: 18)
             if menu.value as? String == value { return }
             try reveal(menu, in: renderer)
             try checkOriginalOwners()
             menu.click()
-            app.typeKey(shortcut, modifierFlags: [])
-            app.typeKey("\r", modifierFlags: [])
-            let selected = controls(panel, [.popUpButton, .comboBox], label: label, prefix: true)
-                .matching(NSPredicate(format: "value == %@", value))
-            _ = try waitElement(selected, in: panel, enabled: true, timeout: 18)
+            let item = try waitElement(app.menuItems.matching(identifier: value), in: app, enabled: true, timeout: 15)
+            try require(item.isHittable, "original listing menu option was not actionable")
+            item.click()
+            _ = try waitElement(options.matching(NSPredicate(format: "value == %@", value)),
+                                in: panel, enabled: true, timeout: 18)
             try checkOriginalOwners()
         }
         try stage("current-listing-selected-destination") {
-            try menuChoice("Listing platform", "Android", "a")
-            try menuChoice("Listing language / locale", "fr-FR", "f")
-            try menuChoice("Image slot / Apple device size", "Phone screenshots", "p")
+            try stage("current-listing-selected-platform") {
+                try menuChoice("Listing platform", "Android / Google Play")
+            }
+            try stage("current-listing-selected-locale") {
+                try menuChoice("Listing language / locale", "fr-FR")
+            }
+            try stage("current-listing-selected-slot") {
+                try menuChoice("Image slot / Apple device size", "Phone screenshots")
+            }
         }
         try stage("current-listing-cancel") {
             try press(panel, "Choose image files…", renderer: renderer, failures: Self.imageFailures)

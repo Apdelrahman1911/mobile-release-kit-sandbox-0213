@@ -1,4 +1,4 @@
-name: Exact signed Desktop listing copy from an admitted owned native picker fixture
+name: Exact signed Desktop listing copy with original catalogue labels
 on:
   push:
     branches: [verify/exact-0213-feature-coverage]
@@ -84,7 +84,7 @@ jobs:
           test -z "${GH_TOKEN:-}"
           file=desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
           overlay=../sandbox/verification/qualification-listing-owned.swift
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '89e05a59514c64711b4b7ca4e33f5c3233077289c26e9512c857ffabf3b9cfde' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == 'a7e1db205c40a5d11d51936bee3258727aeae1f0981792e16d4157b208ad4ea8' ]]
           cp "$overlay" "$file"
           [[ $(git diff --name-only) == "$file" ]]
           git diff --check
