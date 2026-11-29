@@ -2,6 +2,13 @@ name: Exact sandbox Core signing and provider read
 
 on:
   workflow_dispatch:
+    inputs:
+      lane:
+        description: Verification scope
+        type: choice
+        required: true
+        default: signing-only
+        options: [signing-only, existing-provider-read]
 
 permissions:
   contents: read
@@ -11,19 +18,29 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TOOLING_SHA: 40cb526bab5fa275cf1cfa87240af809ec421e7c
+  TOOLING_SHA: c1c5af9ace667778812136dd8f2fe0bb3324469f
+  TOOLING_TREE: abc9e6a2a0c2b9fa4e66d0e03ccb88558df43105
+  BUILD_RUN: '46239262390'
+  CARRIER_RUN: '46254524470'
+  INSTALL_SHA: 89bd2ac605936a9eaeb660cb0dd151ccf526d281407449a7d9cdf82a47d62ce3
+  CORE_SHA: 24fbcab075090b06f2e5c7ae13a6c6fefd48cbd3bb3024361b4a2879366f8b3e
   DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
 
 jobs:
   signed-archive:
     if: >-
+      inputs.lane == 'signing-only' &&
       github.event_name == 'workflow_dispatch' && github.repository_id == '1474053971' &&
       github.event.repository.private == false && github.ref == 'refs/heads/main' &&
       github.actor_id == '104788132' && github.triggering_actor == 'Apdelrahman1911' &&
       github.sha == github.workflow_sha
     runs-on: macos-26
-    timeout-minutes: 18
+    timeout-minutes: 25
     environment: mobile-candidate
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
     steps:
       - name: Require the exact disposable hosted Apple toolchain
         env:
@@ -45,12 +62,78 @@ jobs:
           path: tooling
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
-        id: python
         with:
-          python-version: '3.12'
+          python-version: '3.14.7'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          run-id: '46254524470'
+          name: macos-release-frozen-c1c5af9ace667778812136dd8f2fe0bb3324469f-46254524470-1
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/mrk-frozen-media
+      - name: Verify and extract the pinned signed Core without credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git -C tooling rev-parse HEAD)" = "$TOOLING_SHA"
+          test "$(git -C tooling rev-parse 'HEAD^{tree}')" = "$TOOLING_TREE"
+          media="$RUNNER_TEMP/mrk-frozen-media"
+          python3 -I -B tooling/desktop/tools/macos_release_media.py verify "$media" \
+            --source "$TOOLING_SHA" --tree "$TOOLING_TREE" --build-run "$BUILD_RUN" --carrier-run "$CARRIER_RUN"
+          for asset in "$media"/*; do
+            gh attestation verify "$asset" --repo Apdelrahman1911/mobile-release-kit \
+              --source-ref refs/heads/main --source-digest "$TOOLING_SHA" --deny-self-hosted-runners \
+              --signer-workflow Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-macos-installed.yml
+          done
+          python3 -I -B - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          from_checkout = Path("tooling").resolve(strict=True)
+          sys.path.insert(0, str(from_checkout))
+          from desktop.tools.macos_release_media import mount_readonly, record
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          stage = temp / "mrk-verified-runtime"
+          stage.mkdir(mode=0o700)
+          image = temp / "mrk-frozen-media/MobileReleaseKit-0.2.13-macos-arm64-Install.dmg"
+          scripts = "MobileReleaseKit.pkg/Scripts"
+          with mount_readonly(image, stage) as medium:
+              package = medium / "Install.pkg"
+              producer = json.loads((medium / "producer.json").read_bytes())["releaseSet"]["current"]
+              if record(package)["sha256"] != os.environ["INSTALL_SHA"] or producer["packageSha256"] != os.environ["INSTALL_SHA"]:
+                  raise SystemExit("frozen package digest mismatch")
+              subprocess.run(["/usr/bin/pkgutil", "--check-signature", str(package)],
+                             check=True, timeout=30, stdout=subprocess.DEVNULL)
+              subprocess.run(["/usr/bin/xar", "-xf", str(package), scripts], cwd=stage, check=True, timeout=120)
+          archive = stage / scripts
+          members = subprocess.check_output(["/usr/bin/tar", "-tf", str(archive)], text=True, timeout=120).splitlines()
+          if any(name.startswith("/") or ".." in Path(name).parts for name in members):
+              raise SystemExit("package member outside fixture extraction")
+          core, = [name for name in members if name.endswith("/core.zip")]
+          prefix = core.removesuffix("/core.zip")
+          if prefix not in ("./input/runtime", "input/runtime"):
+              raise SystemExit("package runtime path mismatch")
+          subprocess.run(["/usr/bin/tar", "-xf", str(archive), "--no-same-owner", prefix],
+                         cwd=stage, check=True, timeout=120)
+          runtime = stage / prefix
+          manifest = runtime / "manifest.json"
+          if record(manifest)["sha256"] != producer["runtimeManifestSha256"]:
+              raise SystemExit("signed runtime manifest mismatch")
+          pinned = {item["path"]: item["sha256"] for item in json.loads(manifest.read_bytes())["files"]}
+          interpreter = runtime / "python/bin/python3"
+          if (record(stage / core)["sha256"] != os.environ["CORE_SHA"] or pinned["core.zip"] != os.environ["CORE_SHA"]
+                  or record(interpreter)["sha256"] != pinned["python/bin/python3"]):
+              raise SystemExit("signed Core or interpreter hash mismatch")
+          subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(interpreter)], check=True, timeout=25)
+          PYTHON
       - name: Authenticate credentials, sign, export, and validate the exact reimported IPA
         env:
-          PYTHON: ${{ steps.python.outputs.python-path }}
           MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_BASE64 }}
           MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.MOBILE_RELEASE_APPLE_DISTRIBUTION_P12_PASSWORD }}
           MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.MOBILE_RELEASE_APPLE_PROVISIONING_PROFILE_BASE64 }}
@@ -68,24 +151,26 @@ jobs:
           log=$(mktemp "$RUNNER_TEMP/ios-fixture-signing.XXXXXXXX")
           trap 'rm -f "$log"' EXIT
           result=0
-          "$PYTHON" -I -B ios/check-signed-archive.py "$RUNNER_TEMP/ios-signed-evidence/IOS-SIGNED.json" > "$log" 2>&1 || result=$?
+          runtime="$RUNNER_TEMP/mrk-verified-runtime/input/runtime"
+          "$runtime/python/bin/python3" -I -S -B ios/check-signed-archive.py "$RUNNER_TEMP/ios-signed-evidence/IOS-SIGNED.json" "$runtime/core.zip" > "$log" 2>&1 || result=$?
           /usr/bin/grep -E '^MRK_SIGNED_FIXTURE [a-z0-9-]+$' "$log" || true
           if [[ "$result" != 0 ]]; then exit "$result"; fi
-          jq -e --arg src "$TOOLING_SHA" 'select(.tooling == $src and .archiveCorrespondence and .signingCleanupConfirmed) |
-            select(.rejectedProfileMutations == 3 and all(.credentialChecks[]; . == "PASS") and all(.reimportChecks[]; . == "PASS")) |
-            {tooling, run, rejectedProfileMutations, archiveCorrespondence, signingCleanupConfirmed,
-              credentialChecks, reimportChecks}' "$RUNNER_TEMP/ios-signed-evidence/IOS-SIGNED.json" > "$RUNNER_TEMP/IOS-CORE-CHECK.json"
+          jq -e --arg src "$TOOLING_SHA" --arg tree "$TOOLING_TREE" --arg pkg "$INSTALL_SHA" --arg core "$CORE_SHA" 'select(.tooling == $src and .coreSha256 == $core and .archiveCorrespondence and .signingCleanupConfirmed) |
+            select(.rejectedProfileMutations == 3 and .rejectedIpaCases == 3 and all(.credentialChecks[]; . == "PASS") and all(.reimportChecks[]; . == "PASS")) |
+            {tooling, run, rejectedProfileMutations, rejectedIpaCases, archiveCorrespondence, signingCleanupConfirmed,
+              credentialChecks, reimportChecks, coreSha256, sourceTree:$tree, installSha256:$pkg, packagedCore:true}' "$RUNNER_TEMP/ios-signed-evidence/IOS-SIGNED.json" > "$RUNNER_TEMP/IOS-CORE-CHECK.json"
           rm "$RUNNER_TEMP/ios-signed-evidence/IOS-SIGNED.json"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: success()
         with:
-          name: exact-source-ios-core-${{ github.run_id }}
+          name: exact-frozen-ios-core-${{ github.run_id }}
           path: ${{ runner.temp }}/IOS-CORE-CHECK.json
           if-no-files-found: error
           retention-days: 7
 
   app-store-connect-read:
     if: >-
+      inputs.lane == 'existing-provider-read' &&
       github.event_name == 'workflow_dispatch' && github.repository_id == '1474053971' &&
       github.event.repository.private == false && github.ref == 'refs/heads/main' &&
       github.actor_id == '104788132' && github.triggering_actor == 'Apdelrahman1911' &&
@@ -136,6 +221,7 @@ jobs:
 
   play-read:
     if: >-
+      inputs.lane == 'existing-provider-read' &&
       github.event_name == 'workflow_dispatch' && github.repository_id == '1474053971' &&
       github.event.repository.private == false && github.ref == 'refs/heads/main' &&
       github.actor_id == '104788132' && github.triggering_actor == 'Apdelrahman1911' &&
