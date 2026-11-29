@@ -52,7 +52,17 @@ def pick_project(ui, project):
 
 
 def pick_image(ui, project_file=None):
-    ui.click("Choose image files…", category="button")
+    button = "Choose image files…"
+    selector = ui.selector(button, category="button", enabled=True)
+    ui.scroll_to(selector, None)
+    _, control = ui.node(button, category="button", actionable=True, enabled=True)
+    box = control["bounds"]
+    _, window = ui.node("Mobile Release Kit", category="window")
+    bounds = window["bounds"]
+    x, y = box["x"] + box["width"] // 2, box["y"] + box["height"] // 2
+    need(bounds["x"] < x < bounds["x"] + bounds["width"] and bounds["y"] + 35 < y <
+         min(bounds["y"] + bounds["height"] - 8, ui.screen["height"] - 65), "image-picker-control-outside-viewport")
+    ui.click(button, category="button")
     title = "Choose up to 10 public PNG or JPEG listing images"
     if project_file is not None:
         choose_native_path(ui, title, project_file)
@@ -82,7 +92,7 @@ def initialize(ui, work, source, result):
     project = Path(settings["TEST_RUNNER_MRK_CURRENT_INITIALIZATION_PROJECT"])
     try:
         pick_project(ui, project)
-        ui.click("Advanced: prepare release files together", contains=True)
+        ui.click("Advanced: prepare release files together", category="disclosuretriangle", contains=True)
         config = project / "release/mobile-release.json"
         config.replace(project.parent / "original-initialization-config.json")
         before = tree_inventory(project)
@@ -150,16 +160,16 @@ def cli_version(ui, work, result):
     original = version_path.read_bytes()
     pick_project(ui, project)
     ui.page("Project settings")
-    ui.click("Advanced · CLI / AI access", contains=True)
+    ui.click("Advanced · CLI / AI access", category="disclosuretriangle", contains=True)
     ui.click("Check access", category="button")
     ui.click("Allow selected project for 1 hour", category="button")
     ui.node("1 project was allowed at last check", contains=True)
     ui.page("Overview")
-    ui.click("Edit version & build number", contains=True)
+    ui.click("Edit version & build number", category="disclosuretriangle", contains=True)
     ui.click("Check writer availability", category="button")
     ui.node("Open saved version editor", category="button", enabled=True)
-    ui.click("Advanced: CLI version preparation", contains=True)
-    ui.click("Advanced: allow installed CLI to save this review", contains=True)
+    ui.click("Advanced: CLI version preparation", category="disclosuretriangle", contains=True)
+    ui.click("Advanced: allow installed CLI to save this review", category="disclosuretriangle", contains=True)
     cli = APP / "Contents/MacOS/mrk"
 
     def invoke(command, *args):
@@ -275,8 +285,8 @@ def main(work, action, mode):
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
         else:
             record("initialization", lambda result: initialize(ui, work, source, result))
-            record("listing-copy", lambda result: listing(ui, work, result))
             record("cli-version-prepare-save", lambda result: cli_version(ui, work, result))
+            record("listing-copy", lambda result: listing(ui, work, result))
     except Exception as error:
         receipt["setupFailure"] = f"{type(error).__name__}: {str(error)[:250]}"
     finally:
