@@ -50,7 +50,7 @@
          // XCTest's predicate waiter can report timeout even when the original
          // window has one matching sheet. Observe that sheet directly and
          // check the same deadline again after the original AX calls return.
-@@ -6484,6 +6484,403 @@
+@@ -6484,6 +6484,423 @@
          }
      }
  
@@ -416,17 +416,37 @@
 +        }
 +
 +        try stage("github-exact-read-only-connection") {
-+            let repositoryField = try waitElement(controls(panel, [.textField], label: "Your app’s GitHub repository",
-+                                                           prefix: true), in: panel, enabled: true, timeout: 22)
++            let fields = panel.textFields.matching(NSPredicate(
++                format: "label == %@ OR title == %@ OR identifier == %@ OR placeholderValue == %@",
++                "Your app’s GitHub repository", "Your app’s GitHub repository", "Your app’s GitHub repository", "OWNER/REPO"))
++            let repositoryField = try waitElement(fields, in: panel, enabled: true, timeout: 24)
 +            try replace(repositoryField, with: repository, renderer: renderer)
 +            try require(repositoryField.value as? String == repository, "sandbox repository did not read back")
++            print("MRK_NORMAL_PROJECT_STAGE=github-repository-readback;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
++            try press(panel, "Check connection status", renderer: renderer, timeout: 16)
 +            try expand(panel, prefix: "Advanced: use a personal access token", renderer: renderer)
-+            let tokenField = try waitElement(panel.secureTextFields, in: panel, enabled: true, timeout: 30)
++            print("MRK_NORMAL_PROJECT_STAGE=github-token-disclosure-open;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
++            let candidates = panel.secureTextFields
++            guard candidates.firstMatch.waitForExistence(timeout: try remaining(24)) else {
++                for (message, state) in [
++                    ("Current connection help is unavailable", "help-not-current"),
++                    ("Token entry is unavailable", "token-entry-unavailable"),
++                    ("Enter your app repository above", "repository-not-bound"),
++                    ("Finish or check the original connection", "connection-retained"),
++                    ("Token connection unavailable", "unavailable-token-action")
++                ] where contains(message).firstMatch.exists {
++                    print("MRK_NORMAL_PROJECT_STAGE=github-\(state);result=failed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
++                }
++                throw Refusal.condition("the exact private GitHub token field was not available")
++            }
++            let tokenField = try waitElement(candidates, in: panel, enabled: true, timeout: 18)
 +            try reveal(tokenField, in: renderer)
 +            try checkOriginalOwners()
++            print("MRK_NORMAL_PROJECT_STAGE=github-private-field-ready;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            tokenField.click()
 +            tokenField.typeText(token)
 +            try press(panel, "Connect for read-only observations", renderer: renderer, timeout: 22)
++            print("MRK_NORMAL_PROJECT_STAGE=github-read-only-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            let connection = contains("Connected for read-only checks")
 +            try require(connection.firstMatch.waitForExistence(timeout: try remaining(60)),
 +                        "the original GitHub session did not return its authenticated read")
@@ -454,7 +474,7 @@
      @MainActor func testCurrentGuidedWorkspaceAndCli() throws {
          projectRequireDiagnosticMethod = .guidedWorkspace
          defer { projectRequireDiagnosticMethod = nil }
-@@ -8809,7 +9206,7 @@
+@@ -8809,7 +9226,7 @@
          defer { packagedRequireDiagnosticActive = false }
          continueAfterFailure = false
          executionTimeAllowance = 900

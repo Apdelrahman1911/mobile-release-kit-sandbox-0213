@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: exact-disposable-core-provider
+  group: exact-disposable-core-provider-${{ inputs.lane }}
   cancel-in-progress: false
 
 env:
@@ -238,7 +238,7 @@ jobs:
           python3 -I -B desktop/tools/macos_release_ui.py install "$RUNNER_TEMP/asc-exact-media" "$work" --suite workspace
           jq -e --arg source "$TOOLING_SHA" --arg package "$INSTALL_SHA"             '.sourceCommit == $source and .packageSha256 == $package and .nativeSignaturesVerified == true'             "$work/evidence/INSTALLED.json" > /dev/null
           patch="$GITHUB_WORKSPACE/ios/AppleStoreJourneys.patch"
-          [[ $(shasum -a 256 "$patch" | cut -f1 -d' ') == 3a76a30039515d249f0b1faa2e46f9095b63ee660397cbafa67842936ddbbf1a ]]
+          [[ $(shasum -a 256 "$patch" | cut -f1 -d' ') == 5651526f40dd55caf43c2aedf8515a09181887560a6e25e57ab899a406a4ad38 ]]
           git apply --check "$patch"
           git apply "$patch"
           [[ $(git diff --name-only) == desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift ]]
