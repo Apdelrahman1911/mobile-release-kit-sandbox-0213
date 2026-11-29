@@ -5740,6 +5740,7 @@ final class NormalAppUITests: XCTestCase {
     @MainActor private func launchForJourney(profile: SourceProfile = .sameBuild,
                                              guided: Bool = false,
                                              acceptsCurrentProjectPicker: Bool = false,
+                                             stopsAtOriginalRenderer: Bool = false,
                                              diagnosticOrdinal: UInt8? = nil) throws -> (XCUIApplication, XCUIElement, XCUIElement) {
         _ = try admittedJourneyApplication(profile: profile) // Defaults remain exact same-build.
         let app = try launchOrdinaryApplication()
@@ -5766,6 +5767,13 @@ final class NormalAppUITests: XCTestCase {
         let renderer = rendererQuery.element(boundBy: 0)
         // End shared journey bounded renderer readiness.
         projectLaunchStage(.dashboard)
+        if stopsAtOriginalRenderer {
+            try require(profile == .currentCandidateOrdinary, "renderer admission requires the exact signed app")
+            try checkOriginalOwners()
+            try require(renderer.staticTexts.matching(identifier: "BROWSER PREVIEW — EXAMPLE DATA ONLY").count == 0,
+                        "browser preview is outside the original picker journey")
+            return (app, window, renderer)
+        }
         if guided {
             try require(profile == .currentCandidateOrdinary, "guided observation requires the current signed candidate")
             let label = projectRequireDiagnosticMethod == .prepareToQuit ? "Build tools" : "Choose project folder"
@@ -6715,7 +6723,8 @@ final class NormalAppUITests: XCTestCase {
         try beginCase(seconds: 300)
         var launched: (XCUIApplication, XCUIElement, XCUIElement)?
         try stage("shell-cold-launch") {
-            launched = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"))
+            launched = try launchForJourney(profile: normalJourneyProfile(for: "project-test.xcresult"),
+                                            stopsAtOriginalRenderer: true)
         }
         guard let launched else { throw Refusal.condition("original native launch was not observed") }
         return launched

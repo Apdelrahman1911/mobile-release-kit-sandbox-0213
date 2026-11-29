@@ -1,4 +1,4 @@
-name: Exact signed Desktop native AXHeading role readback and explicit configuration Apply
+name: Exact signed Desktop original chooser readiness and native route readback
 on:
   push:
     branches: [verify/exact-0213-feature-coverage]
@@ -84,7 +84,7 @@ jobs:
           test -z "${GH_TOKEN:-}"
           file=desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
           overlay=../sandbox/verification/qualification-extra-native-suite.swift
-          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '23967d0a720c60d22d8407bef2ecf8689c34ace4e9671fdb91d689f8c568ab35' ]]
+          [[ $(shasum -a 256 "$overlay" | cut -d' ' -f1) == '5dc1d2bb57c6df7fe0160ef0a57a0f29ded47704736d1f63abcfd6bbf1b7436c' ]]
           cp "$overlay" "$file"
           [[ $(git diff --name-only) == "$file" ]]
           git diff --check
