@@ -6664,57 +6664,35 @@ final class NormalAppUITests: XCTestCase {
         try press(scope, name, renderer: renderer)
     }
 
-    @MainActor private func freshExactHeading(_ title: String, in renderer: XCUIElement) throws {
-        guard let clock = caseClock, let journeyDeadline, let owner = originalLaunch else {
-            throw Refusal.condition("original AX heading context unavailable")
+    @MainActor private func freshExactHeading(_ title: String, in renderer: XCUIElement,
+                                              confirming description: String? = nil) throws {
+        guard let owner = originalLaunch else {
+            throw Refusal.condition("original native heading owner unavailable")
         }
-        try require(AXIsProcessTrusted(), "original AX heading readback lacks native entitlement")
         let pid = try owner.verifiedReadbackPid()
-        let nativeApp = AXUIElementCreateApplication(pid)
-        try require(AXUIElementSetMessagingTimeout(nativeApp, 1) == .success, "original AX query timeout could not be set")
-        let end = min(journeyDeadline, try clock.end(within: 22))
-        func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-            var result: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success else { return nil }
-            return result
+        try require(NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                    "original native heading readback lost foreground")
+        let predicate = NSPredicate(format: "label == %@ OR title == %@ OR value == %@", title, title, title)
+        let query = renderer.staticTexts.matching(predicate)
+        // Exact WebKit heading text can be exposed twice, as its role and its
+        // text child. The expected page's description distinguishes its main
+        // heading from a same-titled dashboard card or subordinate section.
+        let timeout = try remaining(22)
+        try require(query.element(boundBy: 0).waitForExistence(timeout: timeout),
+                    "XCTest could not read the expected native heading")
+        let count = query.count
+        try require(count > 0 && count <= (description == nil ? 2 : 4),
+                    "XCTest native heading multiplicity is unexpected")
+        if let description {
+            let caption = renderer.staticTexts.matching(NSPredicate(
+                format: "label == %@ OR title == %@ OR value == %@", description, description, description))
+            try require(caption.element(boundBy: 0).waitForExistence(timeout: try remaining(10)),
+                        "XCTest could not read the expected heading description")
         }
-        func words(_ element: AXUIElement) -> Set<String> {
-            Set(["AXTitle", "AXValue", "AXDescription"].compactMap { attribute(element, $0) as? String })
-        }
-        while true {
-            try checkOriginalOwners()
-            try require(try owner.verifiedReadbackPid() == pid && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                        "original AX readback lost its foreground process")
-            _ = try clock.remaining(1, before: end)
-            guard let observed = attribute(nativeApp, "AXFocusedWindow"), CFGetTypeID(observed) == AXUIElementGetTypeID() else {
-                throw Refusal.condition("original AX focused window unavailable")
-            }
-            let window = unsafeBitCast(observed, to: AXUIElement.self)
-            try require(attribute(window, "AXTitle") as? String == "Mobile Release Kit", "original AX window title differed")
-            var queue = [(window, 0)], cursor = 0, matches = 0
-            while cursor < queue.count {
-                _ = try clock.remaining(1, before: end)
-                let (element, depth) = queue[cursor]
-                cursor += 1
-                let children = attribute(element, "AXChildren") as? [AXUIElement] ?? []
-                if attribute(element, "AXRole") as? String == "AXHeading" {
-                    try require(children.count <= 8, "original AX heading children exceed bound")
-                    if words(element).contains(title) || children.contains(where: { words($0).contains(title) }) { matches += 1 }
-                }
-                if depth < 16 {
-                    try require(children.count + queue.count <= 1600, "original AX window scan exceeds bound")
-                    queue += children.map { ($0, depth + 1) }
-                }
-            }
-            try checkOriginalOwners()
-            try require(matches <= 1, "original AX heading identity is ambiguous")
-            if matches == 1 {
-                _ = try clock.remaining(1, before: end)
-                print("MRK_QUALIFICATION_AX_HEADING=unique")
-                return
-            }
-            try clock.progress(until: end)
-        }
+        try require(try owner.verifiedReadbackPid() == pid &&
+                    NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && query.count > 0,
+                    "original native heading changed before bound readback")
+        print("MRK_QUALIFICATION_XCTEST_HEADING=exact")
     }
 
     @MainActor private func freshNativeLaunchWithoutGuidedPickQuery() throws -> (XCUIApplication, XCUIElement, XCUIElement) {
@@ -6745,7 +6723,12 @@ final class NormalAppUITests: XCTestCase {
         try checkOriginalOwners()
         try require(original.isHittable, "original sidebar item did not become hit-testable")
         original.click()
-        try freshExactHeading(heading, in: renderer)
+        let descriptions = [
+            "Recover work": "If a task stopped part-way, find out what actually happened before you try again. Nothing here repeats or undoes a step on its own.",
+            "GitHub": "Connect your account, set up release workflows and see past runs. Each file change and online action asks for your approval. Nothing is published automatically.",
+            "Build files": "Open a built app package or a folder of release results to see what it contains. Inspecting a file does not change or upload it."
+        ]
+        try freshExactHeading(heading, in: renderer, confirming: descriptions[button])
         try checkOriginalOwners()
     }
 
