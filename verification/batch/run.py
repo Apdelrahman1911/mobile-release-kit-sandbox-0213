@@ -36,7 +36,6 @@ GROUPS = {
         ("offline", "testQualificationSavedOfflineOriginal", ["T05"]),
         ("idle-recovery", "testQualificationIdleRecoveryOriginal", ["R02", "R05"]),
         ("cli-grant", "testCurrentGuidedWorkspaceAndCli", ["C02", "C03", "C04"]),
-        ("cli-prepare", "testCurrentManualVersionPrepare", ["C14"]),
         ("local-git", "testQualificationOriginalLocalGitRead", ["G01", "G05"]),
         ("git-writes", "testBatchedLocalGitWrites", ["G06"]),
         ("git-index-commit", "testBatchedGitIndexAndCommit", ["G02", "G04"]),
@@ -44,6 +43,7 @@ GROUPS = {
         ("artifact-inspection", "testCurrentArtifactByteInspection", ["T14"]),
         ("saved-release-evidence", "testSyntheticProjectSavedReleaseEvidence", ["T14", "T15"]),
         ("version-recovery", "testBatchedSavedVersionRecovery", ["R01"]),
+        ("cli-prepare", "testCurrentManualVersionPrepare", ["C14"]),
     ],
     "mobile-builds": [
         ("tools", "testQualificationXcodeDiagnostics", ["T01", "T04"]),
@@ -72,8 +72,8 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
-    "workspace": {"metadata-title", "listing-copy", "initialization-pins", "initialization", "project-paths"},
-    "local-operations": {"git-writes", "artifact-inspection", "version-recovery"},
+    "workspace": {"picker", "config-save", "config-rollback", "listing-copy", "initialization"},
+    "local-operations": {"cli-grant", "cli-prepare", "local-git", "git-writes", "git-index-commit", "artifact-inspection", "saved-release-evidence"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "vault-discard": {"vault-discard"},
     "isolated-vault": {"vault-records"},
@@ -139,9 +139,13 @@ def bounded_trace(content, method, returncode):
         )[:10],
         "launchStages": re.findall(r"(?m)^MRK_NORMAL_PROJECT_LAUNCH_STAGE=([a-z-]{1,24})$", content)[:32],
         "cliVersion": re.findall(
-            r"(?m)^MRK_NORMAL_CLI_VERSION=cut=(status|projects|version-edit-prepare|version-edit-status);exit=(\d{1,3});kind=([a-z-]{1,32});phase=([a-z-]{1,12});error=([a-z_]{1,24})$",
+            r"(?m)^MRK_NORMAL_CLI_VERSION=cut=(status|projects|version-edit-prepare|version-edit-status|version-edit-cancel);exit=(\d{1,3});kind=([a-z-]{1,32});phase=([a-z-]{1,12});error=([a-z_]{1,24})$",
             content,
         )[:24],
+        "prepareMilestones": re.findall(
+            r"(?m)^MRK_QUALIFIED_VERSION_MILESTONE=phase=([a-z-]{1,12});native=(true|false);checkout=(true|false);proposal=(true|false)$",
+            content,
+        )[:16],
         "prepareTerminal": re.findall(
             r"(?m)^MRK_QUALIFIED_VERSION_TERMINAL=effect=([a-z-]{1,12});journal=([a-z-]{1,20});original=(true|false);checkout=(true|false);proposal=(true|false);cancelled=(true|false);submitted=(true|false);unchanged=true$",
             content,
