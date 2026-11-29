@@ -50,7 +50,7 @@
          // XCTest's predicate waiter can report timeout even when the original
          // window has one matching sheet. Observe that sheet directly and
          // check the same deadline again after the original AX calls return.
-@@ -6484,6 +6484,274 @@
+@@ -6484,6 +6484,278 @@
          }
      }
  
@@ -76,8 +76,7 @@
 +            try press(nav, label, renderer: renderer)
 +        }
 +        @MainActor func openFile(_ url: URL) throws {
-+            let sheet = try waitElement(window.sheets.containing(.button, identifier: "Cancel")
-+                .containing(.button, identifier: "Open"), in: window, timeout: 22)
++            let sheet = try waitForGuidedProjectPicker(window, title: "Choose a signing or iOS build-input file", timeout: 22)
 +            try checkOriginalOwners()
 +            try goToFolder(sheet, path: url.path)
 +            try nativeOpen(sheet)
@@ -110,8 +109,10 @@
 +            for (kind, file) in [("Apple Distribution identity", "sandbox.p12"),
 +                                 ("Apple provisioning profile", "sandbox.mobileprovision")] {
 +                try select(storage, label: "What would you like to provide?", value: kind, renderer: renderer)
++                print("MRK_NORMAL_PROJECT_STAGE=apple-kind-selected;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +                try press(storage, "Select file…", renderer: renderer)
 +                try openFile(privateInputs.appendingPathComponent(file))
++                print("MRK_NORMAL_PROJECT_STAGE=apple-file-selected;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +                if file.hasSuffix(".p12") {
 +                    let field = try waitElement(storage.secureTextFields.matching(identifier: "P12 export password"),
 +                                                in: storage, enabled: true)
@@ -122,6 +123,7 @@
 +                try press(storage, "Prepare private review", renderer: renderer)
 +                let keep = try waitElement(named(storage, "Explicit private-input review"), in: storage)
 +                try press(keep, "Keep for this session", renderer: renderer)
++                print("MRK_NORMAL_PROJECT_STAGE=apple-explicit-keep-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +                let roster = storage.descendants(matching: .any).matching(NSPredicate(
 +                    format: "label BEGINSWITH %@", "Private input · " + kind + " · item "))
 +                let record = try waitElement(roster.containing(.button, identifier: "Review assignment"), in: storage, timeout: 20)
@@ -268,12 +270,13 @@
 +            try privateContext(storage, renderer: renderer, explicitlySubmit: true)
 +            print("MRK_NORMAL_PROJECT_STAGE=apple-scope-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            try select(storage, label: "What would you like to provide?", value: "App Store Connect API key", renderer: renderer)
++            print("MRK_NORMAL_PROJECT_STAGE=apple-kind-selected;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            try press(storage, "Select file…", renderer: renderer)
-+            let sheet = try waitElement(window.sheets.containing(.button, identifier: "Cancel")
-+                .containing(.button, identifier: "Open"), in: window, timeout: 22)
++            let sheet = try waitForGuidedProjectPicker(window, title: "Choose a signing or iOS build-input file", timeout: 22)
 +            try checkOriginalOwners()
 +            try goToFolder(sheet, path: key)
 +            try nativeOpen(sheet)
++            print("MRK_NORMAL_PROJECT_STAGE=apple-file-selected;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            for (label, value) in [("App Store Connect key ID", keyId), ("App Store Connect issuer ID", issuerId)] {
 +                let field = try waitElement(storage.secureTextFields.matching(identifier: label), in: storage, enabled: true)
 +                try reveal(field, in: renderer)
@@ -283,6 +286,7 @@
 +            try press(storage, "Prepare private review", renderer: renderer)
 +            let keep = try waitElement(named(storage, "Explicit private-input review"), in: storage)
 +            try press(keep, "Keep for this session", renderer: renderer)
++            print("MRK_NORMAL_PROJECT_STAGE=apple-explicit-keep-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            try press(storage, "Review assignment", renderer: renderer)
 +            let assign = try waitElement(named(storage, "Explicit private-input review"), in: storage)
 +            try press(assign, "Assign to this context", renderer: renderer)
@@ -325,7 +329,7 @@
      @MainActor func testCurrentGuidedWorkspaceAndCli() throws {
          projectRequireDiagnosticMethod = .guidedWorkspace
          defer { projectRequireDiagnosticMethod = nil }
-@@ -8809,7 +9077,7 @@
+@@ -8809,7 +9081,7 @@
          defer { packagedRequireDiagnosticActive = false }
          continueAfterFailure = false
          executionTimeAllowance = 900
