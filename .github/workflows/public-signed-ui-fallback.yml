@@ -145,7 +145,7 @@ jobs:
           (
             set +e
             python -I -B "$GITHUB_WORKSPACE/sandbox/verification/interactive/workspace.py" "$MRK_UI_WORK" \
-              "$GITHUB_WORKSPACE/ui-action-source"
+              "$GITHUB_WORKSPACE/ui-action-source" git
             printf '%s\n' "$?" > "$MRK_UI_WORK/observer-status"
           ) > "$MRK_UI_WORK/evidence/observer.log" 2>&1 &
       - uses: ui-test-actions/ui-test-actions@ba613cfd496c4bac706ce012fa6f0672e6cb7890 # v4.2.4
@@ -156,7 +156,7 @@ jobs:
           duration-minutes: '15'
           startup-timeout-seconds: '180'
 
-      - name: Require both signed workspace outcomes
+      - name: Require the batched signed-app outcome
         if: ${{ !cancelled() && steps.observer.outcome == 'success' }}
         run: |
           set -euo pipefail

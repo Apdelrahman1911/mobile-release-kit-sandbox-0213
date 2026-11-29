@@ -1,0 +1,133 @@
+"""Compare signed-app Git writes with an independent read-only Git tool."""
+
+from pathlib import Path
+import subprocess
+
+from fixtures import git_write_fixture
+from macos_release_ui import need, until
+
+
+def branch_mutations(ui, work, result, choose_project, menu):
+    variables = {}
+    verify = git_write_fixture(work, variables, result)
+    project = Path(variables["TEST_RUNNER_MRK_BATCH_GIT_WRITE_PROJECT"])
+    version = project / "public/version.properties"
+    index = project / ".git/index"
+    original_bytes = version.read_bytes()
+    original_index = index.read_bytes()
+
+    def observe_git(*args):
+        return subprocess.check_output(["/usr/bin/git", "--no-optional-locks", "-C", str(project), *args], timeout=12)
+
+    original_head = observe_git("rev-parse", "HEAD")
+    original_refs = observe_git("for-each-ref", "refs/heads")
+    target = "mrk-switch-fixture"
+    created = "mrk-created-fixture"
+    renamed = "mrk-renamed-fixture"
+    changes = "Local Git changes"
+
+    def check_original():
+        need(observe_git("symbolic-ref", "HEAD") == b"refs/heads/main\n", "original-git-checkout-changed")
+        need(observe_git("for-each-ref", "refs/heads") == original_refs, "original-git-refs-changed")
+        need(index.read_bytes() == original_index and version.read_bytes() == original_bytes, "original-git-bytes-changed")
+
+    def go_git():
+        choose_project(ui, project)
+        ui.page("GitHub")
+        ui.click("Connect", category="radiobutton", region="GitHub tasks")
+        ui.click("Check local Git access", category="button")
+        ui.node("Local Git reader available", category="heading")
+        ui.click("Check local Git actions", category="button", region=changes)
+
+    def reload():
+        ui.click("Refresh changes", category="button", region=changes)
+        ui.node("Local Git read finished", category="heading")
+        ui.node("Read local branches", category="button", enabled=True, region=changes)
+        ui.click("Read local branches", category="button", region=changes)
+        ui.node(target, contains=True, region=changes)
+
+    def review(button, action, region=None):
+        ui.click(button, category="button", region=region)
+        _, node = ui.node(action, category="button")
+        need(not node["enabled"], "git-action-enabled-before-original-consent")
+
+    def approve(checkbox, action, outcome):
+        ui.click(checkbox, category="checkbox", contains=True)
+        ui.node(action, category="button", enabled=True, actionable=True)
+        ui.click(action, category="button")
+        ui.node(outcome, category="heading")
+
+    try:
+        go_git()
+        ui.click("Local branches", contains=True, region=changes)
+        reload()
+        check_original()
+        result["refsReadWithoutChanges"] = True
+        # Only the fixture's tracked work changes here. Desktop owns all index writes.
+        modified = original_bytes.replace(b"BUILD_NUMBER=1", b"BUILD_NUMBER=3")
+        need(modified != original_bytes, "fixture-staging-version-unchanged")
+        version.write_bytes(modified)
+        ui.click("Refresh changes", category="button", region=changes)
+        ui.node("Local Git read finished", category="heading")
+        ui.click("Select public/version.properties", category="checkbox", region=changes)
+        review("Review files to stage", "Stage these files", changes)
+        ui.click("Close review, keep draft", category="button", region=changes)
+        need(observe_git("diff", "--cached", "--name-only") == b"" and version.read_bytes() == modified,
+             "cancelled-stage-changed-index")
+        result["stageCancelPreservedIndex"] = True
+        review("Review files to stage", "Stage these files", changes)
+        approve("I reviewed all listed files, including any contents not shown here.", "Stage these files", "Selected files staged")
+        need(observe_git("diff", "--cached", "--name-only") == b"public/version.properties\n" and
+             observe_git("show", ":public/version.properties") == modified and version.read_bytes() == modified,
+             "staged-index-content-differs")
+        result["exactStage"] = True
+        ui.click("Refresh changes", category="button", region=changes)
+        ui.node("Local Git read finished", category="heading")
+        _, unstage = ui.node("Review files to unstage", category="button", region=changes)
+        if not unstage["enabled"]:
+            ui.click("Select public/version.properties", category="checkbox", region=changes)
+        review("Review files to unstage", "Unstage these files", changes)
+        approve("I reviewed all listed files, including any contents not shown here.", "Unstage these files", "Selected files unstaged")
+        need(observe_git("diff", "--cached", "--name-only") == b"" and version.read_bytes() == modified
+             and observe_git("rev-parse", "HEAD") == original_head, "unstage-changed-checkout")
+        result["exactUnstage"] = True
+        version.write_bytes(original_bytes)
+        need(observe_git("status", "--porcelain=v1") == b"", "switch-fixture-not-clean")
+
+        reload()
+        # The create field is the only same-named input outside the rename section.
+        selector = {"label": "New local branch name", "role": "textfield"}
+        rename = ui.command("element.find", selector={**selector, "within": {"label": "Rename current local branch"}})
+        excluded = {node["id"] for node in rename["nodes"]}
+        fields = ui.command("element.find", selector=selector)
+        fields["nodes"] = [node for node in fields["nodes"] if node["id"] not in excluded]
+        snapshot, field = ui.original_node("create-branch-field", fields)
+        ui.command("element.click", snapshot_id=snapshot, id=field["id"])
+        ui.keys("command", "a")
+        ui.command("text.insert", text=created)
+        review("Review new local branch", "Create this local branch", changes)
+        ui.click("Close review, keep draft", category="button", region=changes)
+        need(observe_git("for-each-ref", "refs/heads") == original_refs, "cancel-created-a-ref")
+        result["branchCancelPreservedRefs"] = True
+        review("Review new local branch", "Create this local branch", changes)
+        approve("I reviewed this name and starting commit", "Create this local branch", "Local branch created")
+        need(observe_git("symbolic-ref", "HEAD") == b"refs/heads/main\n" and
+             observe_git("rev-parse", "refs/heads/" + created) == original_head and version.read_bytes() == original_bytes,
+             "branch-create-changed-checkout")
+        result["exactBranchCreate"] = True
+        reload()
+        ui.edit("New local branch name", renamed, region="Rename current local branch")
+        review("Review branch rename", "Rename this local branch", "Rename current local branch")
+        approve("I reviewed the old and new names.", "Rename this local branch", "Local branch renamed")
+        need(observe_git("symbolic-ref", "HEAD") == b"refs/heads/mrk-renamed-fixture\n" and
+             observe_git("rev-parse", "HEAD") == original_head and version.read_bytes() == original_bytes,
+             "branch-rename-changed-commit-or-files")
+        result["exactBranchRename"] = True
+        reload()
+        menu(ui, "Local branch", target)
+        review("Review branch switch", "Switch to this local branch", "Switch local branch")
+        approve("I reviewed the target branch and listed content changes.", "Switch to this local branch", "Local branch switched")
+        until(lambda: version.read_bytes() == b"VERSION_NAME=1.0.2\nBUILD_NUMBER=2\n", 8, "branch-target-bytes-not-installed")
+        result["passed"] = True
+    finally:
+        verify()

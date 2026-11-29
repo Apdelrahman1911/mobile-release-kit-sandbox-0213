@@ -234,7 +234,7 @@ def cli_version(ui, work, result):
     result["passed"] = True
 
 
-def main(work, action):
+def main(work, action, mode):
     evidence = work / "evidence"
     identity = json.loads((evidence / "INSTALLED.json").read_bytes())
     source = identity["sourceCommit"]
@@ -270,9 +270,13 @@ def main(work, action):
         ui.local_network_decision(capabilities)
         receipt["originalWindow"] = ui.attach_original_window()
         save()
-        record("initialization", lambda result: initialize(ui, work, source, result))
-        record("listing-copy", lambda result: listing(ui, work, result))
-        record("cli-version-prepare-save", lambda result: cli_version(ui, work, result))
+        if mode == "git":
+            from git_mutations import branch_mutations
+            record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
+        else:
+            record("initialization", lambda result: initialize(ui, work, source, result))
+            record("listing-copy", lambda result: listing(ui, work, result))
+            record("cli-version-prepare-save", lambda result: cli_version(ui, work, result))
     except Exception as error:
         receipt["setupFailure"] = f"{type(error).__name__}: {str(error)[:250]}"
     finally:
@@ -282,8 +286,9 @@ def main(work, action):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    return 0 if len(receipt["cases"]) == 3 and all(case["passed"] for case in receipt["cases"].values()) else 1
+    return 0 if len(receipt["cases"]) == (1 if mode == "git" else 3) and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(Path(sys.argv[1]), Path(sys.argv[2])))
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    raise SystemExit(main(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else "workspace"))
