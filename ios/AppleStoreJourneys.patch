@@ -59,7 +59,7 @@
                                         timeout: 48, failures: Self.privateInputFailures)
          try privateValue(storage, original, label: "Private-input operation action", value: action, timeout: 48)
          try privateValue(storage, original, label: "Private-input operation phase", value: phase, timeout: 48)
-@@ -6481,6 +6481,507 @@
+@@ -6481,6 +6481,511 @@
              let observation = renderer.staticTexts.matching(NSPredicate(format: "label == %@ OR title == %@ OR value == %@",
                                                                            label, label, label))
              if observation.count != 0 { print("MRK_RELEASE_CLI_ACCESS_STATE=\(kind)") }
@@ -139,8 +139,8 @@
 +                let keep = try waitElement(named(storage, "Explicit private-input review"), in: storage)
 +                try press(keep, "Keep for this session", renderer: renderer)
 +                print("MRK_NORMAL_PROJECT_STAGE=apple-explicit-keep-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
-+                try privateStatus(storage, action: "commit")
 +                try press(storage, "Check storage status", renderer: renderer, timeout: 20)
++                try privateStatus(storage, action: "commit")
 +                let suffix = file.hasSuffix(".p12") ? "1" : "2"
 +                let expectedRecord = "Private input · " + kind + " · item " + suffix
 +                let intended = storage.descendants(matching: .any).matching(NSPredicate(
@@ -317,15 +317,17 @@
 +                let field = try waitElement(controls(storage, [.secureTextField], label: label, prefix: true),
 +                                            in: storage, enabled: true, timeout: 22)
 +                try reveal(field, in: renderer)
++                try checkOriginalOwners()
 +                field.click()
-+                field.typeText(value)
++                try checkOriginalOwners()
++                app.typeText(value)
 +            }
 +            try press(storage, "Prepare private review", renderer: renderer)
 +            let keep = try waitElement(named(storage, "Explicit private-input review"), in: storage)
 +            try press(keep, "Keep for this session", renderer: renderer)
 +            print("MRK_NORMAL_PROJECT_STAGE=apple-explicit-keep-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
-+            try privateStatus(storage, action: "commit")
 +            try press(storage, "Check storage status", renderer: renderer, timeout: 20)
++            try privateStatus(storage, action: "commit")
 +            let expected = "Private input · App Store Connect API key · item 1"
 +            let row = storage.descendants(matching: .any).matching(NSPredicate(
 +                format: "label == %@ OR title == %@", expected, expected))
@@ -422,8 +424,10 @@
 +                                            in: storage, enabled: true, timeout: 20)
 +                try reveal(field, in: renderer)
 +                try checkOriginalOwners()
++                try checkOriginalOwners()
 +                field.click()
-+                field.typeText(value)
++                try checkOriginalOwners()
++                app.typeText(value)
 +            }
 +            try press(storage, "Prepare private review", renderer: renderer, timeout: 20)
 +            let form = try waitElement(named(storage, "Explicit private-input review"), in: storage, timeout: 20)
@@ -567,7 +571,7 @@
          }
      }
  
-@@ -8809,7 +9310,7 @@
+@@ -8809,7 +9314,7 @@
          defer { packagedRequireDiagnosticActive = false }
          continueAfterFailure = false
          executionTimeAllowance = 900

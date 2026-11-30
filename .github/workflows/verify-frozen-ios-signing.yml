@@ -5,7 +5,7 @@ on:
     inputs:
       lane:
         type: choice
-        options: [all, installed-only, github-only, play-only]
+        options: [all, installed-only, github-only, play-only, apple-only]
         default: all
 
 permissions:
@@ -177,7 +177,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(inputs.lane == 'play-only' && '["play-wif"]' || inputs.lane == 'github-only' && '["github-read"]' || '["bundle-read","signed-ios","github-read"]') }}
+        scenario: ${{ fromJSON(inputs.lane == 'play-only' && '["play-wif"]' || inputs.lane == 'apple-only' && '["bundle-read","signed-ios"]' || inputs.lane == 'github-only' && '["github-read"]' || '["bundle-read","signed-ios","github-read"]') }}
     environment: mobile-candidate
     permissions:
       actions: read
@@ -238,7 +238,7 @@ jobs:
           python3 -I -B desktop/tools/macos_release_ui.py install "$RUNNER_TEMP/asc-exact-media" "$work" --suite workspace
           jq -e --arg source "$TOOLING_SHA" --arg package "$INSTALL_SHA"             '.sourceCommit == $source and .packageSha256 == $package and .nativeSignaturesVerified == true'             "$work/evidence/INSTALLED.json" > /dev/null
           patch="$GITHUB_WORKSPACE/ios/AppleStoreJourneys.patch"
-          [[ $(shasum -a 256 "$patch" | cut -f1 -d' ') == acdab1da338968a3ea035c6ec2185d105b86f8aecb2dab6d44645a49137c94bf ]]
+          [[ $(shasum -a 256 "$patch" | cut -f1 -d' ') == def371479dd710d82ffdf5d53e2e0a582a5027fe600ac0dc1513711c62a647de ]]
           git apply --check "$patch"
           git apply "$patch"
           [[ $(git diff --name-only) == desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift ]]
