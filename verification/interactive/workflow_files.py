@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import re
 from pathlib import Path
 import tempfile
 
@@ -20,12 +21,31 @@ def read_preview_metadata(ui, path, byte_count, digest):
 
     # WebKit can omit the expanded metadata from the accessibility snapshot.
     # Read the original rendered labels from a snapshot-bound signed app frame.
-    screenshot, labels = ui.console_labels(f"{Path(path).stem}-preview-integrity")
-    need(any(count_label in label and "Core-reported SHA256" in label for label in labels),
-         "rendered-workflow-preview-byte-count-did-not-match")
-    need(digest in labels, "rendered-workflow-preview-digest-did-not-match")
+    screenshot, rows = ui.console_observation(f"{Path(path).stem}-preview-integrity")
+    labels = [row["text"] for row in rows]
+    anchors = [row for row in rows if count_label in row["text"] and "Core-reported SHA256" in row["text"]]
+    need(len(anchors) == 1, "rendered-workflow-preview-byte-count-did-not-match")
+    method = "console-screenshot"
+    if digest not in labels:
+        # Vision can misread a letter or numeral in the hash. Select the
+        # actual read-only text below the byte-count row in the disposable
+        # console and copy it through the standard macOS copy shortcut.
+        anchor = anchors[0]
+        candidates = [row for row in rows if 0 < row["y"] - anchor["y"] < 0.045
+                      and re.fullmatch(r"[A-Za-z0-9]{56,72}", row["text"])]
+        need(len(candidates) == 1, "rendered-workflow-digest-line-was-not-unique")
+        row = candidates[0]
+        ui.command("clipboard.set", text="")
+        try:
+            ui.command("pointer.click", x=round(row["x"] * ui.screen["width"]),
+                       y=round(row["y"] * ui.screen["height"]), count=2, settle="fast", return_diff=True)
+            ui.keys("command", "c")
+            need(ui.command("clipboard.get")["text"] == digest, "selected-workflow-preview-digest-did-not-match")
+        finally:
+            ui.command("clipboard.set", text="")
+        method = "original-console-copy"
     return {"path": path, "byteCount": byte_count, "sha256": digest,
-            "observedVia": "console-screenshot", "evidence": screenshot}
+            "observedVia": method, "evidence": screenshot}
 
 
 def exercise(ui, work, result, *, pick, strict_preview=False):
@@ -67,10 +87,17 @@ def exercise(ui, work, result, *, pick, strict_preview=False):
                 for name, body in expected.items():
                     digest = hashlib.sha256(body).hexdigest()
                     ui.click(name, contains=True, category="disclosuretriangle")
-                    receipts.append(read_preview_metadata(ui, name, len(body), digest))
+                    try:
+                        receipts.append(read_preview_metadata(ui, name, len(body), digest))
+                    except Exception as error:
+                        if ui.ownership_conflict:
+                            raise
+                        result.setdefault("previewMetadataReadbackFailures", []).append(
+                            {"path": name, "reason": f"{type(error).__name__}: {error}"[:180]})
                     ui.click(name, contains=True, category="disclosuretriangle")
                 need(tree_inventory(project) == pristine, "expanded-passive-preview-changed-fixture")
-                result["fourOriginalPreviewDigestAndByteCountReadBack"] = receipts
+                result["observedPreviewDigestAndByteCount"] = receipts
+                result["fourOriginalPreviewDigestAndByteCountReadBack"] = len(receipts) == 4
 
         except Exception:
             if strict_preview or ui.ownership_conflict:
@@ -127,4 +154,4 @@ def exercise(ui, work, result, *, pick, strict_preview=False):
              and tree_inventory(project) == customized and candidate.read_bytes() == customization,
              "customized-caller-received-authority-or-changed-project")
         result["exactCustomizedCallerRefusedWithoutAnyChange"] = True
-        result["passed"] = True
+        result["passed"] = not result.get("previewMetadataReadbackFailures")

@@ -101,7 +101,8 @@ def exercise(ui, work, result, *, configure, pick, restart=None, close=None, fix
                      "pressure-changed-existing-image-or-left-files-in-the-journal")
                 need(result["originalOutcomeHeadings"] == ["Image review ended"], "patched-staging-did-not-settle")
                 ui.click("Native outcome, not a retry receipt", category="disclosuretriangle")
-                evidence, labels = ui.console_labels("original-apfs-settlement")
+                evidence, rows = ui.console_observation("original-apfs-settlement")
+                labels = [row["text"] for row in rows]
                 expected_labels = {"not_started": 1, "clean": 1, "settled": 2, "filesystem_error": 1}
                 need({"Journal", "Core reason", "Native finality"}.issubset(labels) and
                      all(labels.count(label) == count for label, count in expected_labels.items()),

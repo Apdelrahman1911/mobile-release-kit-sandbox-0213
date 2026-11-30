@@ -35,11 +35,11 @@ class SignedWorkspace(UI):
             return None
         return until(read, timeout, "original-content-not-observed-" + label)
 
-    def console_labels(self, name):
+    def console_observation(self, name):
         frame = self.image(name)
         reading = macos_release_ui.call("/usr/bin/swift", str(macos_release_ui.CONSOLE_OCR),
                                         str(frame), timeout=45)
-        return frame.name, [row["text"] for row in json.loads(reading.stdout)]
+        return frame.name, json.loads(reading.stdout)
 
     def check_review_box(self, label, *, contains=False):
         _, control = self.reveal(label, category="checkbox", contains=contains, enabled=True, actionable=True)
