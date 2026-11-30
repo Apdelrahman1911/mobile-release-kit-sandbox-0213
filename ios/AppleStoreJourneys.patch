@@ -59,7 +59,7 @@
                                         timeout: 48, failures: Self.privateInputFailures)
          try privateValue(storage, original, label: "Private-input operation action", value: action, timeout: 48)
          try privateValue(storage, original, label: "Private-input operation phase", value: phase, timeout: 48)
-@@ -6481,6 +6481,426 @@
+@@ -6481,6 +6481,507 @@
              let observation = renderer.staticTexts.matching(NSPredicate(format: "label == %@ OR title == %@ OR value == %@",
                                                                            label, label, label))
              if observation.count != 0 { print("MRK_RELEASE_CLI_ACCESS_STATE=\(kind)") }
@@ -377,6 +377,87 @@
 +        }
 +    }
 +
++
++    @MainActor func testTargetedPlayWIFSetup() throws {
++        continueAfterFailure = false
++        executionTimeAllowance = 300
++        try beginCase(seconds: 300)
++        let environment = ProcessInfo.processInfo.environment
++        guard let provider = environment["MRK_QUALIFIED_WIF_PROVIDER"], let account = environment["MRK_QUALIFIED_WIF_ACCOUNT"],
++              provider.range(of: #"^projects/[1-9][0-9]+/locations/global/workloadIdentityPools/[-A-Za-z0-9_]+/providers/[-A-Za-z0-9_]+$"#, options: .regularExpression) != nil,
++              account.hasSuffix(".iam.gserviceaccount.com") else {
++            throw Refusal.condition("approved protected federation identifiers not available")
++        }
++        let (app, window, renderer) = try launchForJourney(
++            profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true)
++        let fixture = LocalFixture()
++        ownedFixture = fixture
++        try fixture.prepare(.projectEdits)
++        try stage("play-wif-exact-disposable-project") {
++            let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true)
++            opener.click()
++            let picker = try waitForGuidedProjectPicker(window, timeout: 22)
++            try goToFolder(picker, path: fixture.projectPath)
++            try nativeOpen(picker)
++            let heading = renderer.staticTexts.matching(NSPredicate(
++                format: "label == %@ OR title == %@ OR value == %@", "project", "project", "project"))
++            try require(heading.firstMatch.waitForExistence(timeout: try remaining(28)), "the original project did not open")
++            try checkOriginalOwners()
++        }
++        let navigation = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
++        try press(navigation, "Signing & accounts", renderer: renderer)
++        let storage = try waitElement(named(renderer, "Where your keys are kept controls"), in: renderer)
++        try stage("play-wif-identifiers-reviewed-and-kept") {
++            try press(storage, "Check storage status", renderer: renderer, timeout: 24)
++            try press(storage, "Start session — keep inputs in memory", renderer: renderer, timeout: 24)
++            _ = try waitElement(storage.buttons.matching(identifier: "Discard session…"), in: storage, enabled: true, timeout: 24)
++            try select(storage, label: "Platform", value: "Android", renderer: renderer)
++            try select(storage, label: "Release stage", value: "Candidate / internal testing", renderer: renderer)
++            try select(storage, label: "Input purpose", value: "Store access only", renderer: renderer)
++            try select(storage, label: "Where will Store operations run?", value: "GitHub Actions (keyless)", renderer: renderer)
++            try privateContext(storage, renderer: renderer, explicitlySubmit: true)
++            try select(storage, label: "What would you like to provide?", value: "Google workload identity federation", renderer: renderer)
++            for (label, value) in [("Workload identity provider", provider), ("Federated service-account email", account)] {
++                let field = try waitElement(controls(storage, [.secureTextField], label: label, prefix: true),
++                                            in: storage, enabled: true, timeout: 20)
++                try reveal(field, in: renderer)
++                try checkOriginalOwners()
++                field.click()
++                field.typeText(value)
++            }
++            try press(storage, "Prepare private review", renderer: renderer, timeout: 20)
++            let form = try waitElement(named(storage, "Explicit private-input review"), in: storage, timeout: 20)
++            try press(form, "Keep for this session", renderer: renderer, timeout: 20)
++            try press(storage, "Check storage status", renderer: renderer, timeout: 20)
++            let exact = "Private input · Google workload identity federation · item 1"
++            _ = try waitElement(storage.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR title == %@", exact, exact)),
++                                in: storage, timeout: 24)
++        }
++        try stage("play-wif-assign-reviewed-context") {
++            let exact = "Private input · Google workload identity federation · item 1"
++            let row = try waitElement(storage.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR title == %@", exact, exact)),
++                                      in: storage, timeout: 20)
++            try press(row, "Review assignment", renderer: renderer, timeout: 20)
++            let review = try waitElement(named(storage, "Explicit private-input review"), in: storage, timeout: 20)
++            try press(review, "Assign to this context", renderer: renderer, timeout: 20)
++            try press(storage, "Check storage status", renderer: renderer, timeout: 20)
++            _ = try waitElement(storage.staticTexts.matching(identifier: "Assigned to current submitted context"),
++                                in: storage, timeout: 24)
++            try fixture.assertUnchanged()
++        }
++        try stage("play-wif-discard-and-quit") {
++            try press(storage, "Discard session…", renderer: renderer, timeout: 18)
++            let confirmation = try waitElement(named(storage, "Confirm private-input lock"), in: storage)
++            try press(confirmation, "Discard session", renderer: renderer)
++            _ = try waitElement(storage.buttons.matching(identifier: "Start session — keep inputs in memory"),
++                                in: storage, enabled: true, timeout: 20)
++            let quit = try quitSheet(app, window)
++            try click(quit.buttons.matching(identifier: "Quit"), "the original Quit was unavailable")
++            try completeNormalQuit(app)
++            try acceptFinalScenario()
++        }
++    }
++
 +    @MainActor func testTargetedGitHubRead() throws {
 +        continueAfterFailure = false
 +        executionTimeAllowance = 300
@@ -486,7 +567,7 @@
          }
      }
  
-@@ -8809,7 +9229,7 @@
+@@ -8809,7 +9310,7 @@
          defer { packagedRequireDiagnosticActive = false }
          continueAfterFailure = false
          executionTimeAllowance = 900

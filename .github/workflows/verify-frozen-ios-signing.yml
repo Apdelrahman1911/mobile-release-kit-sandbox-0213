@@ -5,7 +5,7 @@ on:
     inputs:
       lane:
         type: choice
-        options: [all, installed-only, github-only]
+        options: [all, installed-only, github-only, play-only]
         default: all
 
 permissions:
@@ -177,7 +177,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: ${{ fromJSON(inputs.lane == 'github-only' && '["github-read"]' || '["bundle-read","signed-ios","github-read"]') }}
+        scenario: ${{ fromJSON(inputs.lane == 'play-only' && '["play-wif"]' || inputs.lane == 'github-only' && '["github-read"]' || '["bundle-read","signed-ios","github-read"]') }}
     environment: mobile-candidate
     permissions:
       actions: read
@@ -238,7 +238,7 @@ jobs:
           python3 -I -B desktop/tools/macos_release_ui.py install "$RUNNER_TEMP/asc-exact-media" "$work" --suite workspace
           jq -e --arg source "$TOOLING_SHA" --arg package "$INSTALL_SHA"             '.sourceCommit == $source and .packageSha256 == $package and .nativeSignaturesVerified == true'             "$work/evidence/INSTALLED.json" > /dev/null
           patch="$GITHUB_WORKSPACE/ios/AppleStoreJourneys.patch"
-          [[ $(shasum -a 256 "$patch" | cut -f1 -d' ') == 4a869278ac9ce78f8178a43cfb3c41630c4b727c82cf86219b50a41bc7c54dc1 ]]
+          [[ $(shasum -a 256 "$patch" | cut -f1 -d' ') == acdab1da338968a3ea035c6ec2185d105b86f8aecb2dab6d44645a49137c94bf ]]
           git apply --check "$patch"
           git apply "$patch"
           [[ $(git diff --name-only) == desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift ]]
@@ -506,5 +506,64 @@ jobs:
         with:
           name: exact-frozen-github-installed-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.MRK_ASC_WORK }}/evidence/GITHUB-INSTALLED.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Exercise the signed Desktop keyless setup without a network token
+        if: matrix.scenario == 'play-wif'
+        env:
+          PROVIDER: ${{ vars.MOBILE_RELEASE_GOOGLE_WIF_PROVIDER }}
+          ACCOUNT: ${{ vars.MOBILE_RELEASE_GOOGLE_SERVICE_ACCOUNT }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          test "$PROVIDER" = projects/123465763/locations/global/workloadIdentityPools/mrk-github-sandbox/providers/github-actions
+          test "$ACCOUNT" = mrk-play-sandbox@noble-vortex-430322-u9.iam.gserviceaccount.com
+          shopt -s nullglob
+          files=("$MRK_ASC_WORK"/DerivedData/Build/Products/MRKNormalAppUI_*.xctestrun)
+          [[ ${#files[@]} == 1 && -f "${files[0]}" && ! -L "${files[0]}" ]]
+          result=0
+          trace="$MRK_ASC_WORK/play-private-xctest.log"
+          trap 'rm -f "$trace"; rm -rf "$MRK_ASC_WORK/play-private.xcresult"' EXIT
+          /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/Users/runner USER=runner LOGNAME=runner \
+            "TMPDIR=$MRK_ASC_WORK/xc-tmp/" LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 TZ=UTC \
+            DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+            TEST_RUNNER_MRK_NORMAL_UI_HOSTED_JOB=github-hosted-macos26-arm64 \
+            "TEST_RUNNER_MRK_NORMAL_UI_APPLICATION_SOURCE=$TOOLING_SHA" \
+            "TEST_RUNNER_MRK_NORMAL_UI_HARNESS_SOURCE=$GITHUB_SHA" \
+            TEST_RUNNER_MRK_NORMAL_UI_CURRENT_ORDINARY=current-candidate-ordinary-only-v1 \
+            "TEST_RUNNER_MRK_QUALIFIED_WIF_PROVIDER=$PROVIDER" "TEST_RUNNER_MRK_QUALIFIED_WIF_ACCOUNT=$ACCOUNT" \
+            /usr/bin/xcodebuild test-without-building -xctestrun "${files[0]}" \
+            -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+            -maximum-test-execution-time-allowance 300 -resultBundlePath "$MRK_ASC_WORK/play-private.xcresult" \
+            -only-testing:MRKNormalAppUITests/NormalAppUITests/testTargetedPlayWIFSetup > "$trace" 2>&1 || result=$?
+          python3 -I -B - "$trace" "$result" <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import sys
+
+          trace = Path(sys.argv[1]).read_text(errors="replace")
+          status = int(sys.argv[2])
+          work = Path(os.environ["MRK_ASC_WORK"])
+          receipt = json.loads((work / "evidence/INSTALLED.json").read_bytes())
+          stages = re.findall(r"(?m)^MRK_NORMAL_PROJECT_STAGE=(play-wif-[a-z-]{3,50});result=(started|passed|failed);epochMillis=[0-9]{10,16}", trace)
+          sites = sorted({int(n) for n in re.findall(r"NormalAppUITests\.swift:([0-9]{2,5}):\s+(?:error|failed)", trace)})[:12]
+          passed = status == 0 and bool(re.search(r"(?m)^Test Case .+testTargetedPlayWIFSetup\]' passed ", trace))
+          receipt.update(testPassed=passed, xctestReturn=status, stageTrace=stages, failureLines=sites,
+                         matchedProtectedFederationIdentifiers=True, desktopSetupOnly=True, storeMutation=False)
+          path = work / "evidence/PLAY-WIF-INSTALLED.json"
+          path.write_text(json.dumps(receipt, sort_keys=True) + "\n")
+          print(path.read_text(), end="")
+          raise SystemExit(0 if passed else 1)
+          PYTHON
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ !cancelled() && env.MRK_ASC_WORK != '' && matrix.scenario == 'play-wif' }}
+        with:
+          name: exact-frozen-play-wif-installed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_ASC_WORK }}/evidence/PLAY-WIF-INSTALLED.json
           if-no-files-found: warn
           retention-days: 14
