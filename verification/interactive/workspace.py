@@ -90,14 +90,17 @@ def choose_native_path(ui, title, path):
 def pick_project(ui, project):
     label = "Choose project folder"
     if ui.project_name:
-        ui.click("Overview", category="button", region="Workspace navigation")
-        label = "Choose another project"
-        for candidate in (label, "Open another project folder"):
-            found = ui.command("element.find", selector={"label": candidate, "role": "button", "enabled": True})
-            if len(found["nodes"]) == 1 and found["nodes"][0]["visible"]:
-                ui.original_node(candidate, found)
-                label = candidate
-                break
+        ui.page("Overview")
+
+        def current_project_picker():
+            for candidate in ("Open another project folder", "Choose another project"):
+                found = ui.command("element.find", selector={"label": candidate, "role": "button", "enabled": True})
+                if len(found["nodes"]) == 1 and found["nodes"][0]["visible"]:
+                    ui.original_node(candidate, found)
+                    return candidate
+            return None
+
+        label = until(current_project_picker, 20, "visible-original-project-picker")
     ui.click(label, category="button")
     choose_native_path(ui, "Choose a mobile project folder", project)
     ui.observe_label(project.name, role="heading")
