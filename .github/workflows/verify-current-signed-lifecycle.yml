@@ -1,0 +1,91 @@
+name: Frozen signed installer lifecycle
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+
+concurrency:
+  group: frozen-0213-installer-lifecycle
+  cancel-in-progress: false
+
+env:
+  SOURCE_COMMIT: 511c6b6d11e88f7aacc290b5df3d13d46da372f9
+  SOURCE_TREE: e4f41fb0dc546924e1c286b9e335bddf7347292f
+  BUILD_RUN: '46289878401'
+  CARRIER_RUN: '46302897782'
+  BASH_ENV: ''
+  ENV: ''
+
+jobs:
+  lifecycle:
+    if: >-
+      github.repository_id == '1474053971' && github.actor == 'Apdelrahman1911' &&
+      github.ref == 'refs/heads/main' && github.event.repository.private == false
+    runs-on: macos-26
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        mode: [fresh, update, uninstaller, delete-data, post-reinstall-prepare, archived-upgrade, performance-long]
+    steps:
+      - name: Admit a clean disposable Apple Silicon console
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_KIND" == github-hosted && "$RUNNER_ARCH" == ARM64 && "$(uname -m)" == arm64 ]]
+          [[ "$(sw_vers -productVersion)" == 26.* && "$(id -un)" == runner && "$(id -u)" != 0 ]]
+          [[ ! -e "/Applications/Mobile Release Kit.app" && ! -e "/Library/Application Support/MobileReleaseKit" ]]
+          [[ ! -e "$HOME/Library/Application Support/dev.mobile-release-kit.desktop" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          repository: Apdelrahman1911/mobile-release-kit
+          github-token: ${{ github.token }}
+          run-id: ${{ env.CARRIER_RUN }}
+          name: macos-release-frozen-${{ env.SOURCE_COMMIT }}-${{ env.CARRIER_RUN }}-1
+          path: ${{ runner.temp }}/lifecycle-media
+      - name: Bind the production lifecycle driver to the original signed media
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_COMMIT" && "$(git rev-parse 'HEAD^{tree}')" == "$SOURCE_TREE" ]]
+          work="$(mktemp -d "$RUNNER_TEMP/mrk-release-qualify.XXXXXXXX")"
+          media="$RUNNER_TEMP/lifecycle-media"
+          printf 'MRK_UPDATE_WORK=%s\nMRK_FROZEN_RELEASE_MEDIA=%s\n' "$work" "$media" >> "$GITHUB_ENV"
+          for asset in "$media"/*; do
+            gh attestation verify "$asset" --repo Apdelrahman1911/mobile-release-kit --source-ref refs/heads/main \
+              --source-digest "$SOURCE_COMMIT" --deny-self-hosted-runners \
+              --signer-workflow Apdelrahman1911/mobile-release-kit/.github/workflows/desktop-macos-installed.yml
+          done
+          python3 -I -B desktop/tools/macos_release_media.py verify "$media" --source "$SOURCE_COMMIT" \
+            --tree "$SOURCE_TREE" --build-run "$BUILD_RUN" --carrier-run "$CARRIER_RUN" \
+            --selection "$work/selection.json"
+      - name: Verify one real lifecycle with synthetic state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCENARIO: ${{ matrix.mode }}
+          MRK_CHECK_REFRESHED_RUNTIME: ${{ matrix.mode == 'fresh' }}
+          MRK_CHECK_QUARANTINED_REMOVE_MEDIA: ${{ matrix.mode == 'uninstaller' }}
+        run: |
+          set -euo pipefail
+          python3 -I -B desktop/tools/macos_update_check.py --selection "$MRK_UPDATE_WORK/selection.json" \
+            --work "$MRK_UPDATE_WORK" --mode "$SCENARIO"
+      - name: Retain the exact lifecycle receipt
+        if: ${{ !cancelled() && env.MRK_UPDATE_WORK != '' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: frozen-lifecycle-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MRK_UPDATE_WORK }}/evidence/RESULT.json
+          if-no-files-found: warn
+          retention-days: 30
