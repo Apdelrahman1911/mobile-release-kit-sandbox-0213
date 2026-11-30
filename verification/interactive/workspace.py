@@ -631,7 +631,26 @@ def cli_version(ui, work, result):
     reviewed = None
     end = time.monotonic() + 52
     while time.monotonic() < end:
-        code, _, current = invoke("version-edit-status", project_id, instance, request)
+        code, reply, current = invoke("version-edit-status", project_id, instance, request)
+        if code != 0 and not isinstance(current, dict):
+            result["originalReceiptPreserved"] = reply.get("request") == scope and reply.get("doNotReplay") is True
+            info_code, info, info_data = invoke("status")
+            project_code, _, granted = invoke("projects")
+            observe_code, _, observed = invoke("observe", project_id)
+            receipt_code, _, retained = invoke("requests", project_id)
+            result["afterOriginalVersionDenial"] = {
+                "sameLiveServiceInstance": info_code == 0 and info.get("serviceInstance") == instance,
+                "liveScopedReadStillAllowed": info_code == 0 and isinstance(info_data, dict)
+                                              and info_data.get("readGrantAuthorizesExecution") is False
+                                              and 0 < (info_data.get("remainingAccessMs") or 0) <= 3600000,
+                "sameProjectStillGranted": project_code == 0 and isinstance(granted, list)
+                                           and any(row.get("projectId") == project_id for row in granted),
+                "sameProjectObservationStillAllowed": observe_code == 0 and isinstance(observed, dict)
+                                                       and observed.get("projectId") == project_id,
+                "retainedRequestDiscoveryAllowed": receipt_code == 0 and isinstance(retained, dict),
+                "versionFileUnchanged": version_path.read_bytes() == original,
+            }
+            need(False, "original-version-preparation-status-refused")
         need(isinstance(current, dict) and current["origin"] == scope, "original-version-observation-mismatch")
         phase = current["phase"]
         if phase == "reviewing" and current.get("review") and code == 0:
@@ -717,6 +736,8 @@ def main(work, action, mode):
         if mode == "git":
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
+        elif mode == "cli-version-diagnosis":
+            record(mode, lambda result: cli_version(ui, work, result))
         elif mode == "workspace-recovery":
             from workspace_recovery import active_workspace, renderer_interruption
             project = (work / "MRK Verification Android").resolve(strict=True)
@@ -830,7 +851,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "android-helper": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "workspace-recovery": 2, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "android-helper": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "workspace-recovery": 2, "cli-version-diagnosis": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
