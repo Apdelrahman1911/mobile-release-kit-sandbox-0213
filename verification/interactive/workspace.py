@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -742,9 +743,10 @@ def main(work, action, mode):
                                                  inventory=tree_inventory))
         elif mode == "cli-version-diagnosis":
             record(mode, lambda result: cli_version(ui, work, result))
-        elif mode == "renderer-restart":
+        elif mode in {"renderer-restart", "renderer-force-restart"}:
             from workspace_recovery import renderer_interruption
             project = (work / "MRK Verification Android").resolve(strict=True)
+            inventory_before_interruption = tree_inventory(project)
             def restart_after_loss(result):
                 nonlocal connection, client
                 previous_pid = ui.payload_pid()
@@ -755,9 +757,28 @@ def main(work, action, mode):
                 except Exception:
                     if ui.ownership_conflict:
                         raise
-                until(lambda: macos_release_ui.call("/usr/bin/pgrep", "-f", macos_release_ui.PAYLOAD_PATTERN,
-                      check=False).returncode == 1, 20, "original-crash-window-did-not-honor-normal-quit")
-                result["ordinaryQuitAfterRendererLoss"] = True
+                def original_app_exited():
+                    return macos_release_ui.call("/usr/bin/pgrep", "-f", macos_release_ui.PAYLOAD_PATTERN,
+                                                 check=False).returncode == 1
+                try:
+                    until(original_app_exited, 20, "original-crash-window-did-not-honor-normal-quit")
+                    result["ordinaryQuitAfterRendererLoss"] = True
+                except AssertionError:
+                    need(mode == "renderer-force-restart" and ui.payload_pid() == previous_pid,
+                         "unconfirmed-normal-quit-needs-controlled-recovery")
+                    check = macos_release_ui.call("/bin/ps", "-p", str(previous_pid), "-o", "uid=,comm=", check=False)
+                    process = check.stdout.decode().strip().split(maxsplit=1)
+                    expected_path = ("MobileReleaseKitPayload.app/Contents/MacOS/mobile-release-kit-desktop")
+                    need(check.returncode == 0 and len(process) == 2 and process[0] == str(os.getuid()) and
+                         process[1].startswith("/Library/Application Support/MobileReleaseKit/") and
+                         process[1].endswith(expected_path), "uncertain-original-app-process-identity")
+                    need(inventory_before_interruption == tree_inventory(project), "unapproved-project-changed-before-recovery")
+                    # The disposable runner owns both the exact original app
+                    # and fixture. Simulate Force Quit only after the native
+                    # Quit did not return and the unapproved files are intact.
+                    os.kill(previous_pid, signal.SIGKILL)
+                    until(original_app_exited, 18, "owned-force-quit-did-not-terminate")
+                    result["originalAppRecoveredByForceQuit"] = True
                 macos_release_ui.call("/usr/bin/open", "-a", str(APP))
                 new_pid = until(lambda: ui.reopened_payload_pid(previous_pid), 18, "replacement-original-payload-unavailable")
                 previous = {str(path) for path in Path(os.environ["RUNNER_TEMP"]).glob("ui-session-*/connection.json")}
@@ -911,7 +932,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "android-helper": 1, "fresh-vault-profile": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "metadata-root": 1, "workspace-recovery": 2, "renderer-restart": 1, "cli-version-diagnosis": 1, "apfs-recovery": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-index-race": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-jpeg": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "android-helper": 1, "fresh-vault-profile": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "metadata-root": 1, "workspace-recovery": 2, "renderer-restart": 1, "renderer-force-restart": 1, "cli-version-diagnosis": 1, "apfs-recovery": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-index-race": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-jpeg": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
