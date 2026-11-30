@@ -210,9 +210,16 @@ def android_helper(ui, work, result):
     ui.click("Android build", category="radiobutton")
     ui.click("Refresh saved configuration", category="button")
     ui.click("Read saved version", category="button")
-    ui.node("Review saved inputs", category="button", enabled=True)
+    ui.click("Saved settings used", category="disclosuretriangle")
+    ui.observe_label("Saved configuration:", contains=True)
+    ui.observe_label("Saved version source:", contains=True)
+    ui.observe_label("version 1.0.0 · build 1", contains=True)
     result["originalSavedInputsObserved"] = True
+    # Build review already requires the protected toolchain. Read its saved
+    # input facts here, then register the helper before requesting that review.
     ui.page("Build tools")
+    menu(ui, "Release platform", "Android")
+    menu(ui, "Activity", "Build / archive")
     request = "Request system-service registration"
     ui.click("Read service action status", category="button")
     ui.click("Check installed service", category="button")
