@@ -17,8 +17,9 @@ jobs:
     timeout-minutes: 42
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        group: [android-history, git-rename, git-switch]
+        group: [stock-workspace, stock-projects, stock-metadata, stock-cli-read, stock-vault-lifecycle]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:
@@ -108,13 +109,20 @@ jobs:
 
       - name: Install and verify the bound signed app
         working-directory: product
+        env:
+          VALIDATION_GROUP: ${{ matrix.group }}
         run: |
           set -euo pipefail
           umask 077
           [[ -z "${GH_TOKEN:-}" && -z "${GITHUB_TOKEN:-}" ]]
           printf 'MRK_UI_WORK=%s\n' "$MRK_BATCH_WORK" >> "$GITHUB_ENV"
           mkdir "$MRK_BATCH_WORK/evidence"
-          python -I -B desktop/tools/macos_release_ui.py install "$RUNNER_TEMP/exact-batch-media" "$MRK_BATCH_WORK" --suite workspace
+          suite=workspace
+          case "$VALIDATION_GROUP" in
+            stock-workspace|stock-metadata|stock-projects|stock-cli-read|stock-vault-lifecycle)
+              suite="${VALIDATION_GROUP#stock-}" ;;
+          esac
+          python -I -B desktop/tools/macos_release_ui.py install "$RUNNER_TEMP/exact-batch-media" "$MRK_BATCH_WORK" --suite "$suite"
       - name: Launch the signed app before connecting the UI driver
         working-directory: product
         run: |
@@ -162,6 +170,25 @@ jobs:
           duration-minutes: '20'
           startup-timeout-seconds: '180'
 
+      - name: Bind the reopened app to a fresh local driver
+        id: reopen
+        if: ${{ !cancelled() && steps.observer.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          request="$MRK_UI_WORK/reopen-token-digest"
+          if [[ -f "$request" ]]; then
+            IFS= read -r digest < "$request"
+            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            printf 'token-digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: ui-test-actions/ui-test-actions@8d1fdc28f271bcc12778255d803723ab76a0c033 # v4.4.2
+        if: ${{ !cancelled() && steps.reopen.outputs.token-digest != '' }}
+        with:
+          target: macos
+          transport: local
+          token-sha256: ${{ steps.reopen.outputs.token-digest }}
+          duration-minutes: '5'
+          startup-timeout-seconds: '180'
       - name: Require the batched signed-app outcome
         if: ${{ !cancelled() && steps.observer.outcome == 'success' }}
         run: |

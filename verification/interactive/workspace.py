@@ -554,4 +554,12 @@ def main(work, action, mode):
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    raise SystemExit(main(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else "workspace"))
+    work, action = Path(sys.argv[1]), Path(sys.argv[2])
+    mode = sys.argv[3] if len(sys.argv) > 3 else "workspace"
+    if mode.startswith("stock-"):
+        suite = mode.removeprefix("stock-")
+        need(suite in macos_release_ui.SUITE_SCENARIOS, "original-suite-not-supported")
+        macos_release_ui.UI_TEST_ACTION_REVISION = "8d1fdc28f271bcc12778255d803723ab76a0c033"
+        media = Path(os.environ["RUNNER_TEMP"]) / "exact-batch-media"
+        raise SystemExit(macos_release_ui.observe(work, action, media, suite))
+    raise SystemExit(main(work, action, mode))
