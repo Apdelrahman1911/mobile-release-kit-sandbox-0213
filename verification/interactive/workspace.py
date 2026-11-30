@@ -256,24 +256,42 @@ def android_helper(ui, work, result):
     if observed == "Approval required in System Settings":
         result["requiresOwnerApprovalInSystemSettings"] = True
         return
-    need(observed in states[:2], "original-service-status-does-not-admit-registration")
-    if observed == "Not registered with macOS":
-        result["absentHelperConfirmed"] = True
+    # The installed native SMAppService path explicitly permits one registration
+    # after NotFound. Neither this observation nor consent establishes readiness.
+    need(observed in (states[0], states[1], states[3]), "original-service-status-does-not-admit-registration")
+    if observed != "Enabled in macOS":
         need(not ui.observe_label(request, role="button")["enabled"], "service-registration-enabled-before-consent")
         result["registrationRequiredSeparateConsent"] = True
         ui.check_review_box("I authorize one registration request for the fixed Android helper", contains=True)
-        ui.click(request, category="button")
+        ui.click(request, category="button", region=region)
         result["oneRegistrationRequestSubmitted"] = True
+        outcomes = ("Registration request returned", "Service was already registered", "macOS requires your approval",
+                    "System request failed", "System outcome is unknown", "Request refused",
+                    "macOS reported that registration was denied")
+
+        def registration_return():
+            nodes = ui.command("tree.snapshot", format="full", limit=450)["nodes"]
+            if not nodes or nodes[0]["id"] != f"mac:{ui.payload_pid()}:0" or nodes[0]["role"] != "window":
+                return None
+            body = "\n".join(node.get("text") or node.get("name") or "" for node in nodes
+                             if node["role"] in ("status", "statictext"))
+            return next((value for value in outcomes if value in body), None)
+
         try:
-            ui.observe_label("Registration request returned", contains=True, timeout=16)
+            original = until(registration_return, 16, "original-registration-return-not-observed")
         except AssertionError:
-            ui.observe_label("Approval required in System Settings", contains=True, timeout=12)
+            ui.click("Read service action status", category="button")
+            original = until(registration_return, 22, "original-registration-result-not-observed")
+        result["originalRegistrationResult"] = original
+        need(tree_inventory(project) == baseline, "service-request-changed-project-bytes")
+        result["exactProjectUnchanged"] = True
+        if original == "macOS requires your approval":
             result["requiresOwnerApprovalInSystemSettings"] = True
-            need(tree_inventory(project) == baseline, "service-request-changed-project-bytes")
-            result["exactProjectUnchanged"] = True
             return
-        ui.click("Check installed service", category="button")
-        ui.observe_label("Enabled in macOS. Read-only service observation returned.", contains=True, timeout=22)
+        need(original in outcomes[:2], "original-registration-did-not-return-enabled")
+        ui.click(check, category="button", region=region)
+        until(lambda: observed_service() == "Enabled in macOS", 24,
+              "fresh-read-only-service-check-did-not-return-enabled")
     result["enabledHelperConfirmed"] = True
     ui.click("About this installation", category="disclosuretriangle", contains=True)
     ui.click("Refresh preparation status", category="button")
