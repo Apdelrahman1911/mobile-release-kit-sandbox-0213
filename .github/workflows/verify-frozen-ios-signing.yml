@@ -238,7 +238,7 @@ jobs:
           python3 -I -B desktop/tools/macos_release_ui.py install "$RUNNER_TEMP/asc-exact-media" "$work" --suite workspace
           jq -e --arg source "$TOOLING_SHA" --arg package "$INSTALL_SHA"             '.sourceCommit == $source and .packageSha256 == $package and .nativeSignaturesVerified == true'             "$work/evidence/INSTALLED.json" > /dev/null
           patch="$GITHUB_WORKSPACE/ios/AppleStoreJourneys.patch"
-          [[ $(shasum -a 256 "$patch" | cut -f1 -d' ') == def371479dd710d82ffdf5d53e2e0a582a5027fe600ac0dc1513711c62a647de ]]
+          [[ $(shasum -a 256 "$patch" | cut -f1 -d' ') == cd02e4c0a30dda743a26fb78764200493c1a7134ee059192c5107e3601130cd5 ]]
           git apply --check "$patch"
           git apply "$patch"
           [[ $(git diff --name-only) == desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift ]]
