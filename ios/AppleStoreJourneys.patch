@@ -77,7 +77,7 @@ index 15bd5cf..b87b58e 100644
                                         timeout: 48, failures: Self.privateInputFailures)
          try privateValue(storage, original, label: "Private-input operation action", value: action, timeout: 48)
          try privateValue(storage, original, label: "Private-input operation phase", value: phase, timeout: 48)
-@@ -6484,6 +6486,544 @@ final class NormalAppUITests: XCTestCase {
+@@ -6484,6 +6486,573 @@ final class NormalAppUITests: XCTestCase {
          }
      }
  
@@ -589,7 +589,36 @@ index 15bd5cf..b87b58e 100644
 +            print("MRK_NORMAL_PROJECT_STAGE=github-private-field-ready;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            tokenField.click()
 +            try checkOriginalOwners()
-+            app.typeText(token)
++            guard AXIsProcessTrusted(), let original = NSWorkspace.shared.frontmostApplication,
++                  original.bundleURL?.path == OrdinaryLaunch.payloadURL.path,
++                  !original.isTerminated else {
++                throw Refusal.condition("secure input needs the admitted original foreground accessibility owner")
++            }
++            let targetPID = original.processIdentifier
++            let scope = AXUIElementCreateApplication(targetPID)
++            func secureFieldStillFocused() -> Bool {
++                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID else { return false }
++                var focused: CFTypeRef?
++                guard AXUIElementCopyAttributeValue(scope, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
++                      let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
++                let element = unsafeBitCast(focused, to: AXUIElement.self)
++                var description: CFTypeRef?
++                return AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &description) == .success &&
++                    (description as? String) == (kAXSecureTextFieldSubrole as String)
++            }
++            try require(secureFieldStillFocused(), "the original secure GitHub field did not own native focus")
++            for unit in token.utf16 {
++                try require(secureFieldStillFocused(), "the original secure GitHub field lost native focus")
++                guard let input = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
++                      let release = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else {
++                    throw Refusal.condition("native secure input event creation failed")
++                }
++                var codeUnit = unit
++                input.keyboardSetUnicodeString(stringLength: 1, unicodeString: &codeUnit)
++                input.postToPid(targetPID)
++                release.postToPid(targetPID)
++            }
++            print("MRK_NORMAL_PROJECT_STAGE=github-private-input-delivered;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            try require(submit.exists && submit.isEnabled, "the original GitHub read-only form was no longer current")
 +            try reveal(submit, in: renderer)
 +            try checkOriginalOwners()
@@ -622,7 +651,7 @@ index 15bd5cf..b87b58e 100644
      @MainActor func testCurrentGuidedWorkspaceAndCli() throws {
          projectRequireDiagnosticMethod = .guidedWorkspace
          defer { projectRequireDiagnosticMethod = nil }
-@@ -8809,7 +9349,7 @@ final class NormalAppUITests: XCTestCase {
+@@ -8809,7 +9378,7 @@ final class NormalAppUITests: XCTestCase {
          defer { packagedRequireDiagnosticActive = false }
          continueAfterFailure = false
          executionTimeAllowance = 900
