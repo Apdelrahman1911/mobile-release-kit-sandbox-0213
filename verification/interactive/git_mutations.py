@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess
 
-from fixtures import git_index_commit_fixture, git_write_fixture
+from fixtures import git_index_commit_fixture, git_init_fixture, git_write_fixture, tree_inventory
 from macos_release_ui import need, until
 
 
@@ -13,6 +13,59 @@ def create_branch_field(ui, selector):
     fields = ui.command("element.find", selector=selector)
     fields["nodes"] = [node for node in fields["nodes"] if node["id"] not in excluded]
     return ui.original_node("create-branch-field", fields)
+
+
+def initialize_local(ui, work, result, choose_project):
+    variables = {}
+    verify = git_init_fixture(work, variables, result)
+    project = Path(variables["TEST_RUNNER_MRK_BATCH_GIT_INIT_PROJECT"])
+    git = project / ".git"
+    baseline = tree_inventory(project)
+    setup = "Set up local Git"
+    writer = "Local Git action status"
+    changes = "Local Git changes"
+    try:
+        choose_project(ui, project)
+        ui.page("GitHub")
+        ui.click("Connect", category="radiobutton", region="GitHub tasks")
+        ui.click("Check local Git actions", category="button", region=writer)
+
+        def review():
+            ui.click("Review Git setup", category="button", region=setup)
+            try:
+                button = ui.observe_label("Create local repository", role="button", timeout=12)
+            except AssertionError:
+                ui.click("Check action", category="button", region=writer)
+                button = ui.observe_label("Create local repository", role="button", timeout=26)
+            need(not button["enabled"] and not git.exists() and tree_inventory(project) == baseline,
+                 "initialization-changed-files-before-explicit-consent")
+
+        review()
+        ui.click("Close review, keep draft", category="button", region=writer)
+        until(lambda: not ui.command("element.find", selector={"label": "Create local repository", "role": "button"})["nodes"],
+              18, "cancelled-original-git-review-still-visible")
+        need(tree_inventory(project) == baseline and not git.exists(), "cancelled-git-setup-changed-files")
+        result["cancelledEmptyRepositoryReviewWithoutMutation"] = True
+        review()
+        ui.check_review_box("I reviewed this folder. Create only its empty local Git repository.", contains=True)
+        ui.click("Create local repository", category="button", region="Review local Git initialization")
+        try:
+            ui.observe_label("Local repository created", role="heading", timeout=14)
+        except AssertionError:
+            ui.click("Check action", category="button", region=writer)
+            ui.observe_label("Local repository created", role="heading", timeout=25)
+        result["nativeEmptyRepositoryCreationConfirmed"] = True
+        need((git / "HEAD").read_bytes() == b"ref: refs/heads/main\n" and not (git / "index").exists(),
+             "git-init-changed-exact-head-or-created-index")
+        ui.click("Check local Git access", category="button")
+        ui.click("Refresh changes", category="button", region=changes)
+        ui.observe_label("Local Git read finished", role="heading")
+        need(not ui.command("element.find", selector={"label": "Review Git setup", "role": "button", "enabled": True})["nodes"],
+             "existing-repository-offered-repeat-initialization")
+        result["originalRepositoryReadAndRepeatInitializationRefused"] = True
+        result["passed"] = True
+    finally:
+        verify()
 
 
 def local_commit(ui, work, result, choose_project):
