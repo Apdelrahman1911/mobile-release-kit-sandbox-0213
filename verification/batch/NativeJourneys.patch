@@ -2359,7 +2359,7 @@
                  try require(try iosCurrentArchiveIdentity(status) == pair, "iOS terminal status identity differs")
                  let text = try iosPublicText(status)
                  for required in ["iOS request finished", "Xcode version: known exit 0.", "iOS SDK selection: known exit 0.",
-@@ -9736,6 +10811,1326 @@
+@@ -9736,6 +10811,1331 @@
          print((candidateInputs ? "MRK_MACOS_ANDROID_CANDIDATE_INPUTS_UI=" : "MRK_MACOS_ANDROID_SIGNED_BUILD_UI=") + String(decoding: raw, as: UTF8.self))
      }
  
@@ -3515,7 +3515,12 @@
 +                try qualificationProjectReadback(path, renderer: renderer)
 +                try freshNavigate("GitHub", heading: "Connect GitHub", window: window, renderer: renderer)
 +                try checkOriginalOwners()
-+                try press(reader, "Check local Git access", renderer: renderer, timeout: 20)
++                let status = try waitElement(reader.buttons.matching(NSPredicate(
++                    format: "identifier IN %@", ["Check local Git access", "Check read"])),
++                                             in: reader, enabled: true, timeout: 22)
++                try reveal(status, in: renderer)
++                try checkOriginalOwners()
++                status.click()
 +                try refresh()
 +                try freshExactHeading(created, in: changes)
 +                try currentBranch("main")
