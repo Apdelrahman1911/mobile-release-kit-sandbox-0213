@@ -7,8 +7,27 @@ from pathlib import Path
 import tempfile
 
 from fixtures import tree_inventory
-from macos_release_ui import need, until
+from macos_release_ui import CONSOLE_OCR, call, need, until
 from mobile_release.api._github_setup import propose_github_setup
+
+
+def read_preview_metadata(ui, path, byte_count, digest):
+    count_label = f"{byte_count} UTF-8 bytes"
+    count = ui.command("element.find", selector={"label_contains": count_label})["nodes"]
+    hashes = ui.command("element.find", selector={"label_contains": digest})["nodes"]
+    if count and hashes:
+        return {"path": path, "byteCount": byte_count, "sha256": digest, "observedVia": "accessibility"}
+
+    # WebKit can omit the expanded metadata from the accessibility snapshot.
+    # Read the original rendered labels from a snapshot-bound signed app frame.
+    screenshot = ui.image(f"{Path(path).stem}-preview-integrity")
+    rows = json.loads(call("/usr/bin/swift", str(CONSOLE_OCR), str(screenshot), timeout=45).stdout)
+    labels = [row["text"] for row in rows]
+    need(any(count_label in label and "Core-reported SHA256" in label for label in labels),
+         "rendered-workflow-preview-byte-count-did-not-match")
+    need(digest in labels, "rendered-workflow-preview-digest-did-not-match")
+    return {"path": path, "byteCount": byte_count, "sha256": digest,
+            "observedVia": "console-screenshot", "evidence": screenshot.name}
 
 
 def exercise(ui, work, result, *, pick, strict_preview=False):
@@ -50,9 +69,7 @@ def exercise(ui, work, result, *, pick, strict_preview=False):
                 for name, body in expected.items():
                     digest = hashlib.sha256(body).hexdigest()
                     ui.click(name, contains=True, category="disclosuretriangle")
-                    ui.observe_label(f"{len(body)} UTF-8 bytes", contains=True)
-                    ui.observe_label(digest, contains=True)
-                    receipts.append({"path":name, "byteCount":len(body), "sha256":digest})
+                    receipts.append(read_preview_metadata(ui, name, len(body), digest))
                     ui.click(name, contains=True, category="disclosuretriangle")
                 need(tree_inventory(project) == pristine, "expanded-passive-preview-changed-fixture")
                 result["fourOriginalPreviewDigestAndByteCountReadBack"] = receipts
