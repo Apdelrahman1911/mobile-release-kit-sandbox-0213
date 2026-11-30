@@ -255,6 +255,43 @@ def github_readiness(ui, work, result):
     need(result["passed"], "native-token-form-not-available")
 
 
+
+def github_local_availability(ui, work, result):
+    project = work / "MRK Verification Android"
+    original = tree_inventory(project)
+    pick_project(ui, project)
+    ui.page("GitHub")
+    ui.click("Connect", category="radiobutton", region="GitHub tasks")
+    target = "Apdelrahman1911/mobile-release-kit-sandbox-0213"
+    ui.edit("Your app’s GitHub repository", target, region="GitHub connection and observations")
+    browser = "Connect to GitHub in your browser"
+    cli = "Use a GitHub CLI account"
+    start = "Get a GitHub sign-in code"
+
+    need(not ui.observe_label(start, role="button")["enabled"], "device-request-enabled-before-consent")
+    ui.click("Check browser sign-in availability", category="button", region=browser)
+    for value in ("The publisher has not configured its device-enabled GitHub OAuth App.",
+                  "The installed device sign-in runtime is unavailable."):
+        try:
+            ui.observe_label(value, contains=True, timeout=5)
+        except AssertionError:
+            continue
+        result["browserUnavailableReason"] = value
+        break
+    need(not ui.observe_label(start, role="button")["enabled"], "availability-check-authorized-device-login")
+    result["deviceCodeStillRequiresConsent"] = True
+    ui.click("Check GitHub CLI availability", category="button", region=cli)
+    accounts = ui.observe_label("Find local GitHub accounts", role="button", timeout=10)
+    if accounts["enabled"]:
+        ui.click("Find local GitHub accounts", category="button", region=cli)
+        ui.observe_label("Names only: no account was authenticated", contains=True, timeout=22)
+        result["localAccountReadWithoutAuthentication"] = True
+    else:
+        result["localAccountReadUnavailable"] = True
+    need(tree_inventory(project) == original, "availability-check-mutated-project")
+    result["exactProjectUnchanged"] = True
+    result["passed"] = True
+
 def initialize(ui, work, source, result, finish):
     settings = {"TEST_RUNNER_MRK_NORMAL_UI_APPLICATION_SOURCE": source}
     verify = initialization_fixture(work, settings, result)
@@ -559,6 +596,8 @@ def main(work, action, mode):
             record(mode, lambda result: branch_mutations(ui, work, result, pick_project, menu, mode))
         elif mode == "artifact-bytes":
             record(mode, lambda result: artifact_bytes(ui, work, result, finish))
+        elif mode == "github-local-availability":
+            record(mode, lambda result: github_local_availability(ui, work, result))
         elif mode == "github-readiness":
             record("github-readiness", lambda result: github_readiness(ui, work, result))
         elif mode == "git-commit":
