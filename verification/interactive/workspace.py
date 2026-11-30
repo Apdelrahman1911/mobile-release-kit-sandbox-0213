@@ -90,7 +90,7 @@ def choose_native_path(ui, title, path):
 def pick_project(ui, project):
     if ui.project_name:
         ui.click("Overview", category="button", region="Workspace navigation")
-    ui.click("Open another project folder" if ui.project_name else "Choose project folder", category="button")
+    ui.click("Choose another project" if ui.project_name else "Choose project folder", category="button")
     choose_native_path(ui, "Choose a mobile project folder", project)
     ui.observe_label(project.name, role="heading")
     ui.project_name = project.name
@@ -532,8 +532,28 @@ def initialize(ui, work, source, result, finish):
     config.replace(project.parent / "original-initialization-config.json")
     before = tree_inventory(project)
     ui.edit("Toolkit repository (owner/repo)", "Apdelrahman1911/mobile-release-kit")
+    review = "Review initialization"
+    for invalid in ("abc123", "g" * 40):
+        ui.edit("Full toolkit commit", invalid)
+        ui.observe_label("Enter a valid toolkit repository and its full 40-character lowercase hexadecimal commit SHA.", contains=True)
+        need(not ui.observe_label(review, role="button")["enabled"] and tree_inventory(project) == before,
+             "invalid-toolkit-pin-granted-review-or-changed-project")
+    result["shortAndNonhexadecimalPinsRefusedWithoutMutation"] = True
     ui.edit("Full toolkit commit", source)
-    ui.click("Review initialization", category="button")
+    ui.click(review, category="button")
+    ui.observe_label("Complete local file plan", role="heading")
+    need(not ui.observe_label("Initialize project", role="button")["enabled"], "initialization-allowed-before-consent")
+    ui.click("Cancel review", category="button", region="Project initialization")
+    try:
+        ui.reveal(review, category="button", enabled=True, actionable=True)
+    except Exception:
+        if ui.ownership_conflict:
+            raise
+        ui.click("Check status", category="button", region="Project initialization")
+        ui.reveal(review, category="button", enabled=True, actionable=True)
+    need(tree_inventory(project) == before, "initialization-cancellation-mutated-project")
+    result["reviewCancellationPreservedProject"] = True
+    ui.click(review, category="button")
     ui.observe_label("Complete local file plan", role="heading")
     ui.image("initialization-original-review")
     need(tree_inventory(project) == before, "project-changed-before-initialization-consent")
@@ -852,6 +872,13 @@ def cli_version(ui, work, result):
                                        and facts.get("readGrantAuthorizesExecution") is False,
                 "versionFileUnchanged": version_path.read_bytes() == original,
             }
+            current_endpoint = endpoint_identity()
+            result["originalEndpointAtTerminal"] = {
+                "sameDesktopPID": ui.payload_pid() == old_pid,
+                "sameSocketInode": "s" in old_endpoint and old_endpoint["s"] == current_endpoint.get("s"),
+                "sameDescriptorInode": "agent.connection" in old_endpoint and
+                                       old_endpoint["agent.connection"] == current_endpoint.get("agent.connection"),
+            }
             need(False, "version-Prepare-ended-" + phase)
         time.sleep(0.65)
     need(reviewed is not None, "version-Prepare-remained-pending")
@@ -1076,6 +1103,13 @@ def main(work, action, mode):
             from project_draft_scope import exercise
             record(mode, lambda result: exercise(ui, work, result, pick=pick_project,
                                                  select=menu, restart=ordinary_restart))
+        elif mode == "initialization-batch":
+            record("initialization", lambda result: initialize(ui, work, source, result, finish))
+            record("initialization-concurrent-change", lambda result: initialization_concurrent_change(ui, work, source, result))
+        elif mode == "listing-edge-batch":
+            from listing_jpeg import exercise
+            record("listing-jpeg", lambda result: exercise(ui, work, result, configure=configure_listing, pick=pick_image))
+            record("listing-invalid", lambda result: listing_invalid(ui, work, result, finish))
         elif mode == "initialization-concurrent-change":
             record(mode, lambda result: initialization_concurrent_change(ui, work, source, result))
         elif mode == "metadata-locales":
@@ -1207,7 +1241,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "android-upload-key": 1, "android-helper": 1, "fresh-empty-vault": 1, "fresh-vault-profile": 1, "fresh-vault-continuation": 1, "fresh-vault-denied-permissions": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "cli-restart-scope": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "initialization-concurrent-change": 1, "project-draft-scope": 1, "xcode-prerequisites": 1, "ios-archive-cancel": 1, "ios-archive-local": 1, "ios-archive-pinned": 1, "metadata-root": 1, "workflow-files": 1, "workflow-preview-integrity": 1, "installation-window": 2, "installation-integrity": 2, "store-cli-gates": 2, "workspace-recovery": 2, "renderer-restart": 1, "renderer-force-restart": 1, "cli-version-diagnosis": 1, "apfs-recovery": 1, "apfs-listing": 1, "apfs-listing-reopen": 1, "apfs-listing-patched": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-local-init": 1, "git-index-race": 1, "git-rename": 1, "git-switch": 1, "git-switch-same-tip": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-jpeg": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"initialization-batch": 2, "listing-edge-batch": 2, "android-history": 1, "android-upload-key": 1, "android-helper": 1, "fresh-empty-vault": 1, "fresh-vault-profile": 1, "fresh-vault-continuation": 1, "fresh-vault-denied-permissions": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "cli-restart-scope": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "initialization-concurrent-change": 1, "project-draft-scope": 1, "xcode-prerequisites": 1, "ios-archive-cancel": 1, "ios-archive-local": 1, "ios-archive-pinned": 1, "metadata-root": 1, "workflow-files": 1, "workflow-preview-integrity": 1, "installation-window": 2, "installation-integrity": 2, "store-cli-gates": 2, "workspace-recovery": 2, "renderer-restart": 1, "renderer-force-restart": 1, "cli-version-diagnosis": 1, "apfs-recovery": 1, "apfs-listing": 1, "apfs-listing-reopen": 1, "apfs-listing-patched": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-local-init": 1, "git-index-race": 1, "git-rename": 1, "git-switch": 1, "git-switch-same-tip": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-jpeg": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
