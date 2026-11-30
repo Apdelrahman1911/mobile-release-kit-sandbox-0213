@@ -215,3 +215,56 @@ def exercise(ui, work, result, *, pick, select, native_pick, restart=None, denie
                  "discarded-reassessment-changed-original-profile")
             result["reopenedOriginalProfileReassessedWithoutAssignment"] = True
         result["passed"] = True
+
+
+def empty_lifecycle(ui, work, result, *, pick, restart):
+    project = (work / "MRK Verification Android").resolve(strict=True)
+    before = tree_inventory(project)
+    vault = Path.home() / "Library/Application Support/dev.mobile-release-kit.desktop/credential-vault-v1"
+    need(not os.path.lexists(vault), "empty-vault-fixture-already-exists")
+
+    def open_vault():
+        ui.page("Signing & accounts")
+        button = "Open encrypted vault"
+        if not ui.observe_label(button, role="button")["enabled"]:
+            ui.click("Check storage status", category="button")
+        ui.click(button, category="button")
+
+    pick(ui, project)
+    open_vault()
+    ui.observe_label("Encrypted vault · uninitialized", contains=True)
+    ui.click("Review vault initialization…", category="button")
+    ui.observe_label("Create a new encrypted vault?", contains=True)
+    ui.click("Discard review", category="button", region="Explicit private-input review")
+    ui.observe_label("Encrypted vault · uninitialized", contains=True)
+    need(not os.path.lexists(vault) and tree_inventory(project) == before,
+         "declined-empty-vault-initialization-changed-files")
+    result["discardPreservedUninitializedVault"] = True
+    ui.click("Review vault initialization…", category="button")
+    ui.observe_label("Create a new encrypted vault?", contains=True)
+    ui.click("Create encrypted vault", category="button")
+    ui.observe_label("Encrypted vault · unlocked", contains=True)
+
+    def state():
+        recorded = tree_inventory(vault)
+        return recorded, {name: (vault / name).stat().st_ino for name in recorded}
+
+    original = state()
+    need(original[0] and not any("blob-" in name or "entry-" in name for name in original[0]),
+         "could-not-prove-fresh-empty-vault-roster")
+    ui.click("Lock vault…", category="button")
+    ui.click("Lock vault", category="button", region="Confirm private-input lock")
+    ui.observe_label("Storage closed", contains=True)
+    need(state() == original, "empty-vault-lock-changed-inventory")
+    restart(result)
+    if not ui.command("element.find", selector={"label": project.name, "role": "heading"})["nodes"]:
+        pick(ui, project)
+    ui.project_name = project.name
+    open_vault()
+    ui.observe_label("Encrypted vault · locked", contains=True)
+    ui.click("Unlock vault", category="button")
+    ui.observe_label("Encrypted vault · unlocked", contains=True)
+    need(state() == original and tree_inventory(project) == before,
+         "empty-vault-restart-and-unlock-changed-original-files")
+    result["originalEmptyVaultInodesAndBytesSurvivedQuitAndUnlock"] = True
+    result["passed"] = True
