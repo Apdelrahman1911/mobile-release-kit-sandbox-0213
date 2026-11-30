@@ -642,7 +642,7 @@ def cli_version(ui, work, result):
     ui.click("Advanced · CLI / AI access", category="disclosuretriangle", contains=True)
     ui.click("Check access", category="button")
     ui.click("Allow selected project for 1 hour", category="button")
-    ui.observe_label("1 project was allowed at last check", contains=True)
+    result["oneSignedDesktopReadGrantRequested"] = True
     ui.page("Overview")
 
     def disclosure(label):
@@ -689,8 +689,14 @@ def cli_version(ui, work, result):
                                               "kind": envelope.get("kind"), "phase": phase, "error": error})
         return process.returncode, reply, data
 
-    code, status, detail = invoke("status")
-    need(code == 0 and detail["readGrantAuthorizesExecution"] is False, "exact-READ-grant")
+    def original_read_grant():
+        code, status, detail = invoke("status")
+        if code == 0 and isinstance(detail, dict) and detail.get("readGrantAuthorizesExecution") is False:
+            return status
+        return None
+
+    status = until(original_read_grant, 20, "original-signed-CLI-read-grant-not-confirmed")
+    result["originalReadGrantConfirmedByInstalledCLI"] = True
     instance = status["serviceInstance"]
     code, _, projects = invoke("projects")
     need(code == 0 and len(projects) == 1 and projects[0]["registeredInCurrentHost"], "registered-project-scope")

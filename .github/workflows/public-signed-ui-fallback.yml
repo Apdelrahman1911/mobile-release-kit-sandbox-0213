@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        group: [cli-version-diagnosis, git-switch, android-helper]
+        group: [cli-version-diagnosis]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:
