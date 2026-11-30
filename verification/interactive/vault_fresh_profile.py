@@ -237,7 +237,7 @@ def empty_lifecycle(ui, work, result, *, pick, restart):
     ui.observe_label("Create a new encrypted vault?", contains=True)
     ui.click("Discard review", category="button", region="Explicit private-input review")
     ui.observe_label("Storage closed", contains=True)
-    need(not os.path.lexists(vault) and tree_inventory(project) == before,
+    need(not os.path.lexists(vault / "vault-header") and tree_inventory(project) == before,
          "declined-empty-vault-initialization-changed-files")
     result["discardPreservedUninitializedVault"] = True
     open_vault()
@@ -247,17 +247,28 @@ def empty_lifecycle(ui, work, result, *, pick, restart):
     ui.click("Create encrypted vault", category="button")
     ui.observe_label("Encrypted vault · unlocked", contains=True)
 
-    def state():
-        recorded = tree_inventory(vault)
-        return recorded, {name: (vault / name).stat().st_ino for name in recorded}
+    def owned_empty_state():
+        controls = {"vault-lock": 0, "initialization-reservation": 48, "vault-header": 104}
+        folder = vault.lstat()
+        need(stat.S_ISDIR(folder.st_mode) and stat.S_IMODE(folder.st_mode) == 0o700
+             and folder.st_uid == os.getuid(), "empty-vault-directory-not-owned")
+        need({path.name for path in vault.iterdir()} == controls.keys(), "unexpected-empty-vault-roster")
+        records = {}
+        for name, length in controls.items():
+            with os.fdopen(os.open(vault / name, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+                info = os.fstat(stream.fileno())
+                need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.getuid()
+                     and info.st_dev == folder.st_dev and stat.S_IMODE(info.st_mode) == 0o600
+                     and info.st_size == length, "empty-vault-file-custody-" + name)
+                records[name] = (info.st_ino, stream.read(length + 1))
+        return folder.st_ino, records
 
-    original = state()
-    need(original[0] and not any("blob-" in name or "entry-" in name for name in original[0]),
-         "could-not-prove-fresh-empty-vault-roster")
+    original = owned_empty_state()
+    result["createdExactOwnedEmptyVault"] = True
     ui.click("Lock vault…", category="button")
     ui.click("Lock vault", category="button", region="Confirm private-input lock")
     ui.observe_label("Storage closed", contains=True)
-    need(state() == original, "empty-vault-lock-changed-inventory")
+    need(owned_empty_state() == original, "empty-vault-lock-changed-inventory")
     restart(result)
     if not ui.command("element.find", selector={"label": project.name, "role": "heading"})["nodes"]:
         pick(ui, project)
@@ -266,7 +277,7 @@ def empty_lifecycle(ui, work, result, *, pick, restart):
     ui.observe_label("Encrypted vault · locked", contains=True)
     ui.click("Unlock vault", category="button")
     ui.observe_label("Encrypted vault · unlocked", contains=True)
-    need(state() == original and tree_inventory(project) == before,
+    need(owned_empty_state() == original and tree_inventory(project) == before,
          "empty-vault-restart-and-unlock-changed-original-files")
     result["originalEmptyVaultInodesAndBytesSurvivedQuitAndUnlock"] = True
     result["passed"] = True
