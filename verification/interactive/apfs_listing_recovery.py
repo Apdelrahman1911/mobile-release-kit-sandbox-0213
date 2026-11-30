@@ -68,9 +68,29 @@ def exercise(ui, work, result, *, configure, pick):
         need(tree_inventory(fixture) == baseline_fixture and file.read_bytes() == exact_input,
              "full-disposable-copy-changed-original-source")
         result["pressureClearedAndIndependentSourcePreserved"] = True
-        # Retry only a new review after a settled original and unchanged project.
-        # A surviving original recovery journal stays intact.
-        if result["originalOutcomeHeadings"] != ["Image review ended"] or tree_inventory(project) != pristine:
+        if result["originalOutcomeHeadings"] == ["Image recovery needs attention"]:
+            ui.click("Inspect image recovery", category="button")
+            try:
+                ui.observe_label("Inspected image recovery action", contains=True, timeout=15)
+            except AssertionError:
+                ui.click("Observe original status", category="button")
+                ui.observe_label("Inspected image recovery action", contains=True, timeout=24)
+            ui.observe_label(expected.as_posix(), contains=True)
+            result["originalFullDiskJournalOfferedBoundRecovery"] = True
+            ui.click("Review inspected recovery action", category="button")
+            recovery = "Apply reviewed recovery"
+            need(not ui.observe_label(recovery, role="button")["enabled"], "unreviewed-original-recovery-exposed-apply")
+            ui.check_review_box("I reviewed the exact restoration/cleanup action and admitted public paths.", contains=True)
+            ui.click(recovery, category="button")
+            try:
+                ui.observe_label("Reviewed image recovery completed", role="heading", timeout=16)
+            except AssertionError:
+                ui.click("Observe original status", category="button")
+                ui.observe_label("Reviewed image recovery completed", role="heading", timeout=25)
+            need(tree_inventory(project) == pristine, "native-full-disk-recovery-did-not-retire-original-journal-cleanly")
+            result["separatelyConsentedRecoveryRetiredJournalAndPreservedProject"] = True
+        elif result["originalOutcomeHeadings"] != ["Image review ended"] or tree_inventory(project) != pristine:
+            # Never clear an uncertain original or consume it as retry authority.
             return
         try:
             ui.reveal("Choose image files…", category="button", enabled=True, actionable=True)
