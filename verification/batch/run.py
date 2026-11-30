@@ -15,6 +15,10 @@ from fixtures import (artifact_fixture, git_fixture, git_index_commit_fixture, g
                       interrupted_version_fixture, listing_fixture, rollback_fixture, workspace_fixture)
 
 GROUPS = {
+    "native-review-diagnosis": [
+        ("cli-prepare", "testCurrentManualVersionPrepare", ["C14"]),
+        ("workflow-refusal", "testSyntheticProjectManagedWorkflowRefusal", ["G13", "G14"]),
+    ],
     "git-branches": [
         ("git-recover", "testBatchedLocalGitWrites", ["G06"]),
     ],
@@ -81,6 +85,7 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
+    "native-review-diagnosis": {"cli-prepare", "workflow-refusal"},
     "git-branches": {"git-recover"},
     "workspace": {"navigation", "config-save", "config-ignore", "config-rollback",
                   "switch-drafts", "new-draft", "metadata-title", "project-paths"},
@@ -169,6 +174,10 @@ def bounded_trace(content, method, returncode):
             content,
         )[-30:],
         "nativeVersionReasons": re.findall(r"(?m)^MRK_BATCH_VERSION_REASON=([a-z_]{1,24})$", content)[:8],
+        "versionDenialReadback": re.findall(
+            r"(?m)^MRK_BATCH_VERSION_DENIAL=instance=(true|false);read=(true|false);project=(true|false);observation=(true|false);discovery=(true|false);unchanged=true$",
+            content,
+        )[:4],
         "prepareMilestones": re.findall(
             r"(?m)^MRK_QUALIFIED_VERSION_MILESTONE=phase=([a-z-]{1,12});native=(true|false);checkout=(true|false);proposal=(true|false)$",
             content,
