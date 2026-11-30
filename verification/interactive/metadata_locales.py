@@ -43,7 +43,7 @@ def exercise(ui, work, result, *, need, pick, select, inventory):
     ui.page("Store listing")
 
     def get(label):
-        return ui.node(label, category="textarea", contains=True)[1]["text"]
+        return ui.reveal(label, category="textarea", contains=True)[1]["text"]
 
     def set_value(label, value):
         ui.click(label, category="textarea", contains=True)

@@ -206,6 +206,7 @@ def android_helper(ui, work, result):
     baseline = tree_inventory(project)
     pick_project(ui, project)
     ui.page("Build & release")
+    ui.click("Android build", category="radiobutton")
     ui.click("Refresh saved configuration", category="button")
     ui.click("Read saved version", category="button")
     ui.node("Review saved inputs", category="button", enabled=True)
@@ -738,7 +739,7 @@ def main(work, action, mode):
                 saved = tree_inventory(project)
                 previous_pid = ui.payload_pid()
                 ui.keys("command", "q")
-                ui.observe_label("Quit and discard unsaved drafts?", contains=True)
+                ui.node("Quit and discard unsaved drafts?", category="statictext", contains=True)
                 ui.click("Quit", category="button")
                 until(lambda: macos_release_ui.call("/usr/bin/pgrep", "-f", macos_release_ui.PAYLOAD_PATTERN,
                       check=False).returncode == 1, 18, "original-version-payload-did-not-quit")
