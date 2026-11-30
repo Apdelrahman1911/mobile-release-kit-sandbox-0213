@@ -121,6 +121,59 @@ def menu(ui, label, choice):
 
 
 
+
+def manual_version(ui, work, result):
+    project = (work / "MRK Verification Android").resolve(strict=True)
+    path = project / macos_release_ui.VERSION_FILE
+    original = path.read_bytes()
+    original_tree = tree_inventory(project)
+    prior = b"VERSION_NAME=1.0.0\nBUILD_NUMBER=1\n"
+    expected = b"VERSION_NAME=1.0.1\nBUILD_NUMBER=2\n"
+    need(original == prior, "unexpected-disposable-version-fixture")
+    pick_project(ui, project)
+    ui.page("Overview")
+    ui.click("Edit version & build number", category="disclosuretriangle", contains=True)
+    ui.click("Open saved version editor", category="button")
+    ui.observe_label("Marketing version", role="textfield", contains=True)
+
+    def input_value(label, value):
+        ui.click(label, category="textfield", contains=True)
+        ui.keys("command", "a")
+        ui.command("text.insert", text=value)
+        item = ui.observe_label(label, role="textfield", contains=True)
+        need(value in (item.get("value"), item.get("text")), "original-manual-version-field-did-not-update")
+
+    input_value("Build number", "x")
+    action = "Validate and review values"
+    need(not ui.observe_label(action, role="button")["enabled"] and path.read_bytes() == original,
+         "invalid-manual-version-admitted")
+    result["invalidBuildNumberRefused"] = True
+    input_value("Marketing version", "1.0.1")
+    input_value("Build number", "2")
+    ui.click(action, category="button")
+    ui.observe_label("Edit only the two selected value spans", contains=True)
+    ui.click("Save version values…", category="button")
+    ui.observe_label("Save the new version?", contains=True)
+    ui.click("Keep reviewing", category="button")
+    need(tree_inventory(project) == original_tree, "manual-version-cancel-changed-original-files")
+    result["cancelPreservedProject"] = True
+    ui.click("Save version values…", category="button")
+    ui.check_review_box("I reviewed the change.", contains=True)
+    ui.click("Save version values", category="button")
+    result["oneOriginalSaveRequested"] = True
+    try:
+        ui.observe_label("Submitted version values saved", contains=True, timeout=12)
+    except AssertionError:
+        ui.click("Check status", category="button", region="Native version edit")
+        ui.observe_label("Submitted version values saved", contains=True, timeout=25)
+    current = tree_inventory(project)
+    changed = macos_release_ui.VERSION_FILE.as_posix()
+    need(path.read_bytes() == expected and
+         {k: v for k, v in current.items() if k != changed} ==
+         {k: v for k, v in original_tree.items() if k != changed}, "manual-version-exact-write-not-observed")
+    result["exactManualVersionBytes"] = True
+    result["passed"] = True
+
 def cli_lease_admission(ui, work, result):
     project = (work / "MRK Verification Android").resolve(strict=True)
     baseline = tree_inventory(project)
@@ -657,6 +710,8 @@ def main(work, action, mode):
         if mode == "git":
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
+        elif mode == "manual-version":
+            record(mode, lambda result: manual_version(ui, work, result))
         elif mode == "cli-lease-expiry":
             record("cli-lease-admission", lambda result: cli_lease_admission(ui, work, result))
         elif mode == "android-helper":
@@ -710,7 +765,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "android-helper": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "android-helper": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "manual-version": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
