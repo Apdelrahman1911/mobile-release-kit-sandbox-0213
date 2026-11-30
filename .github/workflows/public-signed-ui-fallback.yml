@@ -14,12 +14,12 @@ jobs:
       github.event.repository.private == false && github.event_name == 'push' &&
       github.ref == 'refs/heads/verify/batched-0213-feature-coverage'
     runs-on: macos-26
-    timeout-minutes: 42
+    timeout-minutes: ${{ matrix.group == 'cli-lease-expiry' && 85 || 42 }}
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        group: [android-helper]
+        group: [cli-lease-expiry]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:
@@ -206,6 +206,13 @@ jobs:
           set -euo pipefail
           test -f "$MRK_UI_WORK/observer-status"
           test "$(cat "$MRK_UI_WORK/observer-status")" = 0
+      - name: Observe the original installed CLI grant expire on the unmodified clock
+        if: matrix.group == 'cli-lease-expiry'
+        working-directory: product
+        run: |
+          set -euo pipefail
+          umask 077
+          python -I -B "$GITHUB_WORKSPACE/sandbox/verification/interactive/cli_lease_expiry.py" "$MRK_UI_WORK"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: ${{ !cancelled() && env.MRK_UI_WORK != '' }}
         with:

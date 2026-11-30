@@ -120,6 +120,33 @@ def menu(ui, label, choice):
 
 
 
+
+def cli_lease_admission(ui, work, result):
+    project = (work / "MRK Verification Android").resolve(strict=True)
+    baseline = tree_inventory(project)
+    pick_project(ui, project)
+    ui.page("Project settings")
+    ui.click("Advanced · CLI / AI access", contains=True)
+    ui.click("Check access", category="button")
+    ui.click("Allow selected project for 1 hour", category="button")
+    ui.observe_label("1 project was allowed at last check", contains=True)
+    clock = time.monotonic()
+    process = subprocess.run([str(macos_release_ui.CLI), "status", "--json"], capture_output=True, timeout=15)
+    reply = json.loads(process.stdout)
+    info = reply["response"]["value"]
+    remaining = info["remainingAccessMs"]
+    need(process.returncode == 0 and reply["response"]["kind"] == "info"
+         and type(remaining) is int and 0 < remaining <= 3600000
+         and info["readGrantAuthorizesExecution"] is False, "original-read-lease-not-admitted")
+    need(tree_inventory(project) == baseline, "original-read-lease-changed-project-bytes")
+    (work / "cli-read-lease.json").write_text(json.dumps({
+        "pid": ui.payload_pid(), "startMonotonicSeconds": clock,
+        "remainingAccessMs": remaining, "project": str(project), "projectInventory": baseline
+    })+"\n")
+    result["oneHourScopedReadGrantObserved"] = True
+    result["originalReadGrantAtStart"] = remaining
+    result["passed"] = True
+
 def android_helper(ui, work, result):
     project = (work / "MRK Verification Android").resolve(strict=True)
     baseline = tree_inventory(project)
@@ -630,6 +657,8 @@ def main(work, action, mode):
         if mode == "git":
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
+        elif mode == "cli-lease-expiry":
+            record("cli-lease-admission", lambda result: cli_lease_admission(ui, work, result))
         elif mode == "android-helper":
             record(mode, lambda result: android_helper(ui, work, result))
         elif mode == "android-history":
@@ -681,7 +710,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "android-helper": 1, "artifact-bytes": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "android-helper": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
