@@ -1,0 +1,91 @@
+"""Review one published synthetic provisioning envelope in a fresh installed Vault."""
+
+import base64
+import json
+import os
+from pathlib import Path
+import stat
+import tempfile
+
+from fixtures import tree_inventory
+from macos_release_ui import need
+
+
+def exercise(ui, work, result, *, pick, select, native_pick):
+    spec = Path("desktop/native/macos-normal-ui/MRKNormalAppUITests/Fixtures/normal-persistence-v1.json")
+    data = json.loads(spec.read_bytes())["files"]
+    with tempfile.TemporaryDirectory(prefix="mrk-normal-project-", dir="/private/tmp") as directory:
+        root = Path(directory).resolve(strict=True)
+        project = root / "project"
+        os.chown(root, -1, os.getgid())
+        selected = root / "sources/synthetic.mobileprovision"
+        for name, fixture in data.items():
+            if name.startswith("project/") or name == "sources/synthetic.mobileprovision":
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(base64.b64decode(fixture, validate=True))
+        before = tree_inventory(project)
+        original_profile = selected.read_bytes()
+        vault = Path.home() / "Library/Application Support/dev.mobile-release-kit.desktop/credential-vault-v1"
+        need(not os.path.lexists(vault), "fresh-vault-must-have-no-existing-records")
+        pick(ui, project)
+        ui.page("Signing & accounts")
+        button = "Open encrypted vault"
+        visible = ui.command("element.find", selector={"label": button, "role": "button"})["nodes"]
+        if len(visible) != 1 or not visible[0]["enabled"]:
+            ui.click("Check storage status", category="button")
+        ui.click(button, category="button")
+        ui.observe_label("Encrypted vault · uninitialized", contains=True)
+        ui.click("Review vault initialization…", category="button")
+        ui.observe_label("Create a new encrypted vault?", contains=True)
+        ui.click("Create encrypted vault", category="button")
+        ui.observe_label("Encrypted vault · unlocked", contains=True)
+        previous = tree_inventory(vault)
+        result["freshEmptyVaultInitialized"] = True
+
+        select(ui, "Platform", "iOS")
+        select(ui, "Release stage", "Candidate / internal testing")
+        select(ui, "Input purpose", "Build / signing only")
+        ui.click("Submit current context", category="button")
+        ui.observe_label("Context submitted · not yet policy-validated", contains=True)
+        result["exactNewIOSInputContextSubmitted"] = True
+        select(ui, "What would you like to provide?", "Apple provisioning profile")
+        select(ui, "New or replacement copy?", "Save a new encrypted record")
+        ui.click("Select file…", category="button", region="Where your keys are kept controls")
+        native_pick(ui, "Choose a signing or iOS build-input file", selected)
+        ui.edit("Vault label (optional)", "Synthetic profile check")
+        ui.click("Prepare private review", category="button")
+        ui.observe_label("Save this encrypted input?", contains=True)
+        ui.observe_label("CMS envelope only", contains=True)
+        need(tree_inventory(vault) == previous and tree_inventory(project) == before,
+             "synthetic-profile-changed-files-before-consent")
+        result["syntheticOriginalEnvelopeReviewedWithoutMutation"] = True
+        ui.click("Save encrypted copy", category="button")
+        try:
+            ui.observe_label("Synthetic profile check", role="heading", timeout=15)
+        except AssertionError:
+            ui.click("Check storage status", category="button")
+            ui.observe_label("Synthetic profile check", role="heading", timeout=25)
+        ui.observe_label("Not assigned to the current draft", contains=True)
+        after = tree_inventory(vault)
+        new_members = set(after) - set(previous)
+        need(new_members and all(stat.S_IMODE((vault / entry).stat().st_mode) == 0o600 and
+             original_profile not in (vault / entry).read_bytes() for entry in new_members),
+             "fresh-profile-ciphertext-or-file-modes-not-proven")
+        need(selected.read_bytes() == original_profile and tree_inventory(project) == before,
+             "profile-save-changed-original-or-project")
+        result["unassignedRevisionAndPrivateCiphertextObserved"] = True
+
+        ui.click("Assess and assign…", category="button")
+        ui.observe_label("Assign this record to the submitted context?", contains=True)
+        need(tree_inventory(vault) == after, "new-profile-assigned-before-consent")
+        ui.click("Assign to this context", category="button")
+        try:
+            ui.observe_label("Assigned to current submitted context", contains=True, timeout=15)
+        except AssertionError:
+            ui.click("Check storage status", category="button")
+            ui.observe_label("Assigned to current submitted context", contains=True, timeout=25)
+        need(tree_inventory(vault) == after and tree_inventory(project) == before,
+             "assigning-synthetic-profile-changed-ciphertext-or-source")
+        result["separateExactProfileAssignmentObserved"] = True
+        result["passed"] = True
