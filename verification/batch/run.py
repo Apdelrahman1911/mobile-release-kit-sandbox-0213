@@ -15,6 +15,7 @@ from fixtures import (artifact_fixture, git_fixture, git_index_commit_fixture, g
                       interrupted_version_fixture, listing_fixture, rollback_fixture, workspace_fixture)
 
 GROUPS = {
+    "git-branches": [("git-writes", "testBatchedLocalGitWrites", ["G06"])],
     "workspace": [
         ("picker", "testQualificationPickerCancelThenOpen", ["W05"]),
         ("navigation", "testQualificationFreshTenRouteReadback", ["W01"]),
@@ -77,6 +78,7 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
+    "git-branches": {"git-writes"},
     "workspace": {"listing-copy", "initialization"},
     "local-operations": {"cli-prepare", "cli-prepare-save", "git-writes", "git-index-commit"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
