@@ -43,24 +43,31 @@ def exercise(ui, work, result, *, pick, select, native_pick):
         previous = tree_inventory(vault)
         result["freshEmptyVaultInitialized"] = True
 
-        select(ui, "Platform", "iOS")
+        def available(label):
+            return ui.observe_label(label, role="popupbutton", timeout=7)["enabled"]
+
+        def select_ready(label, value):
+            state = ui.observe_label(label, role="popupbutton", timeout=10)
+            if value in (state.get("text"), state.get("value")):
+                return
+            if not state["enabled"]:
+                ui.click("Check storage status", category="button")
+                until(lambda: available(label), 30, "original-vault-menu-did-not-settle-" + label)
+            select(ui, label, value)
+
+        select_ready("Platform", "iOS")
         stage = ui.observe_label("Release stage", role="popupbutton")
         need("Candidate / internal testing" in (stage.get("text"), stage.get("value")),
              "disposable-scope-no-longer-original-candidate-stage")
         result["originalCandidateStageReadBack"] = True
 
-        def purpose_available():
-            return ui.observe_label("Input purpose", role="popupbutton", timeout=7)["enabled"]
-        if not purpose_available():
-            ui.click("Check storage status", category="button")
-            until(purpose_available, 30, "original-ios-context-did-not-settle-for-next-field")
-        select(ui, "Input purpose", "Build / signing only")
-        select(ui, "Where will Store operations run?", "This computer (local credentials)")
+        select_ready("Input purpose", "Build / signing only")
+        select_ready("Where will Store operations run?", "This computer (local credentials)")
         ui.click("Submit current context", category="button")
         ui.observe_label("Context submitted · not yet policy-validated", contains=True)
         result["exactNewIOSInputContextSubmitted"] = True
-        select(ui, "What would you like to provide?", "Apple provisioning profile")
-        select(ui, "New or replacement copy?", "Save a new encrypted record")
+        select_ready("What would you like to provide?", "Apple provisioning profile")
+        select_ready("New or replacement copy?", "Save a new encrypted record")
         ui.click("Select file…", category="button", region="Where your keys are kept controls")
         native_pick(ui, "Choose a signing or iOS build-input file", selected)
         ui.edit("Vault label (optional)", "Synthetic profile check")

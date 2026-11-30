@@ -918,6 +918,9 @@ def main(work, action, mode):
                 result["reopenedExactSavedVersion"] = True
                 (work / "reopen-token").unlink(missing_ok=True)
             record(mode, verify_version)
+        elif mode == "cli-restart-scope":
+            from cli_restart_scope import exercise
+            record(mode, lambda result: exercise(ui, work, result, pick=pick_project, restart=ordinary_restart))
         elif mode == "cli-lease-expiry":
             record("cli-lease-admission", lambda result: cli_lease_admission(ui, work, result))
         elif mode == "fresh-vault-profile":
@@ -981,7 +984,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "android-helper": 1, "fresh-vault-profile": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "metadata-root": 1, "workflow-files": 1, "installation-window": 2, "installation-integrity": 2, "store-cli-gates": 2, "workspace-recovery": 2, "renderer-restart": 1, "renderer-force-restart": 1, "cli-version-diagnosis": 1, "apfs-recovery": 1, "apfs-listing": 1, "apfs-listing-reopen": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-index-race": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-jpeg": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "android-helper": 1, "fresh-vault-profile": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "cli-restart-scope": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "metadata-root": 1, "workflow-files": 1, "installation-window": 2, "installation-integrity": 2, "store-cli-gates": 2, "workspace-recovery": 2, "renderer-restart": 1, "renderer-force-restart": 1, "cli-version-diagnosis": 1, "apfs-recovery": 1, "apfs-listing": 1, "apfs-listing-reopen": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-index-race": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-jpeg": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
