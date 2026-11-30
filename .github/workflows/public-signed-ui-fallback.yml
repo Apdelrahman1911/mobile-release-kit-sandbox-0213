@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        group: [fresh-vault-continuation, project-draft-scope]
+        group: [ios-archive-pinned]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:
@@ -128,6 +128,30 @@ jobs:
           if [[ "$VALIDATION_GROUP" == metadata-locales || "$VALIDATION_GROUP" == xcode-prerequisites || "$VALIDATION_GROUP" == project-draft-scope ]]; then
             python -I -B "$GITHUB_WORKSPACE/sandbox/verification/interactive/metadata_locales.py" "$MRK_BATCH_WORK"
           fi
+      - name: Select the existing Apple Xcode 26.3 in the app's supported sibling layout
+        if: matrix.group == 'ios-archive-pinned'
+        run: |
+          set -euo pipefail
+          selected=/Applications/Xcode_26.3.app
+          [[ -d "$selected" && ! -L "$selected" && -x "$selected/Contents/Developer/usr/bin/xcodebuild" ]]
+          [[ $(/usr/libexec/PlistBuddy -c 'Print :ProductBuildVersion' "$selected/Contents/version.plist") == 17C529 ]]
+          /usr/bin/codesign --verify --strict -R '=anchor apple' "$selected/Contents/Developer/usr/bin/xcodebuild"
+          selector=/Applications/Xcode.app
+          if [[ -L "$selector" ]]; then
+            /usr/bin/readlink "$selector" > "$MRK_BATCH_WORK/xcode-original-link"
+            /usr/bin/sudo -n /bin/ln -sfn Xcode_26.3.app "$selector"
+          elif [[ ! -e "$selector" ]]; then
+            : > "$MRK_BATCH_WORK/xcode-original-link"
+            /usr/bin/sudo -n /bin/ln -s Xcode_26.3.app "$selector"
+          else
+            echo 'The disposable runner has a concrete Xcode.app. Its directory will be preserved.'
+            exit 1
+          fi
+          /usr/bin/stat -f '%N uid=%u mode=%Sp inode=%i' "$selector" "$selected" "$selected/Contents/Developer"
+          DEVELOPER_DIR="$selected/Contents/Developer" /usr/bin/xcodebuild -version
+          DEVELOPER_DIR="$selected/Contents/Developer" /usr/bin/xcodebuild -version -sdk iphoneos ProductVersion
+          DEVELOPER_DIR="$selected/Contents/Developer" /usr/bin/xcodebuild -checkFirstLaunchStatus
+
       - name: Launch the signed app before connecting the UI driver
         working-directory: product
         run: |
@@ -231,3 +255,16 @@ jobs:
           path: ${{ env.MRK_UI_WORK }}/evidence
           if-no-files-found: error
           retention-days: 14
+      - name: Restore the runner's original Xcode alias when still owned
+        if: always() && matrix.group == 'ios-archive-pinned'
+        run: |
+          set -euo pipefail
+          selector=/Applications/Xcode.app
+          receipt="${MRK_BATCH_WORK:-/nonexistent}/xcode-original-link"
+          [[ -f "$receipt" ]] || exit 0
+          [[ -L "$selector" && $(/usr/bin/readlink "$selector") == Xcode_26.3.app ]]
+          if [[ -s "$receipt" ]]; then
+            /usr/bin/sudo -n /bin/ln -sfn "$(cat "$receipt")" "$selector"
+          else
+            /usr/bin/sudo -n /bin/rm "$selector"
+          fi
