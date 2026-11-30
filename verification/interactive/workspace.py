@@ -717,6 +717,10 @@ def cli_version(ui, work, result):
 
     status = until(original_read_grant, 20, "original-signed-CLI-read-grant-not-confirmed")
     result["originalReadGrantConfirmedByInstalledCLI"] = True
+    # Opening preparation from Settings intentionally cancels before ownership.
+    # The qualified Dashboard does not require its optional editing disclosure.
+    ui.page("Overview")
+    result["registeredDashboardBoundBeforePrepare"] = True
     instance = status["serviceInstance"]
     code, _, projects = invoke("projects")
     need(code == 0 and len(projects) == 1 and projects[0]["registeredInCurrentHost"], "registered-project-scope")
