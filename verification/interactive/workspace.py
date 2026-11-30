@@ -727,6 +727,33 @@ def main(work, action, mode):
         finally:
             save()
 
+    def ordinary_restart(result):
+        nonlocal connection, client
+        old = ui.payload_pid()
+        ui.keys("command", "q")
+        ui.node("Quit and discard unsaved drafts?", category="statictext", contains=True)
+        ui.click("Quit", category="button")
+        until(lambda: macos_release_ui.call("/usr/bin/pgrep", "-f", macos_release_ui.PAYLOAD_PATTERN,
+              check=False).returncode == 1, 22, "normal-original-payload-did-not-quit")
+        result["originalAppQuitNormally"] = True
+        macos_release_ui.call("/usr/bin/open", "-a", str(APP))
+        new = until(lambda: ui.reopened_payload_pid(old), 18, "signed-reopened-payload-not-observed")
+        previous = {str(path) for path in Path(os.environ["RUNNER_TEMP"]).glob("ui-session-*/connection.json")}
+        token = secrets.token_hex(32)
+        (work / "reopen-token").write_text(token + "\n")
+        request = work / "reopen-request.next"
+        request.write_text(hashlib.sha256(token.encode()).hexdigest() + "\n")
+        request.replace(work / "reopen-token-digest")
+        client.close()
+        (connection.parent / "stop").touch()
+        connection, client = open_session(work, action, previous=previous, token_name="reopen-token")
+        ui.client = client
+        need(ui.payload_pid() == new, "reopened-original-signed-payload-identity")
+        ui.project_name = None
+        ui.click("Overview", category="button", region="Workspace navigation")
+        (work / "reopen-token").unlink(missing_ok=True)
+        result["freshSignedAppPIDBound"] = True
+
     try:
         connection, client = open_session(work, action)
         capabilities = json.loads(client.fetch("/v2/capabilities"))
@@ -737,9 +764,11 @@ def main(work, action, mode):
         if mode == "git":
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
-        elif mode == "apfs-listing":
+        elif mode in {"apfs-listing", "apfs-listing-reopen"}:
             from apfs_listing_recovery import exercise
-            record(mode, lambda result: exercise(ui, work, result, configure=configure_listing, pick=pick_image))
+            result_restart = ordinary_restart if mode == "apfs-listing-reopen" else None
+            record(mode, lambda result: exercise(ui, work, result, configure=configure_listing, pick=pick_image,
+                                                 restart=result_restart))
         elif mode == "apfs-recovery":
             from apfs_recovery import exercise
             record(mode, lambda result: exercise(ui, work, result, need=need, pick=pick_project,
@@ -952,7 +981,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "android-helper": 1, "fresh-vault-profile": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "metadata-root": 1, "workflow-files": 1, "installation-window": 2, "installation-integrity": 2, "store-cli-gates": 2, "workspace-recovery": 2, "renderer-restart": 1, "renderer-force-restart": 1, "cli-version-diagnosis": 1, "apfs-recovery": 1, "apfs-listing": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-index-race": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-jpeg": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "android-helper": 1, "fresh-vault-profile": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "metadata-root": 1, "workflow-files": 1, "installation-window": 2, "installation-integrity": 2, "store-cli-gates": 2, "workspace-recovery": 2, "renderer-restart": 1, "renderer-force-restart": 1, "cli-version-diagnosis": 1, "apfs-recovery": 1, "apfs-listing": 1, "apfs-listing-reopen": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-index-race": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-jpeg": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 

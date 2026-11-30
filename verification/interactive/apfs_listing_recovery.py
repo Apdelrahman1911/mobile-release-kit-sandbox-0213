@@ -10,7 +10,7 @@ from fixtures import tree_inventory
 from macos_release_ui import need, until
 
 
-def exercise(ui, work, result, *, configure, pick):
+def exercise(ui, work, result, *, configure, pick, restart=None):
     from shutil import copytree
 
     fixture = work / "MRK Verification Android"
@@ -69,6 +69,18 @@ def exercise(ui, work, result, *, configure, pick):
              "full-disposable-copy-changed-original-source")
         result["pressureClearedAndIndependentSourcePreserved"] = True
         if result["originalOutcomeHeadings"] == ["Image recovery needs attention"]:
+            if restart:
+                ui.click("Native outcome, not a retry receipt", category="disclosuretriangle", contains=True)
+                ui.observe_label("recovery_required", contains=True)
+                ui.observe_label("settled", contains=True)
+                interrupted = tree_inventory(project)
+                need(interrupted != pristine and not target.exists(), "expected-original-journal-not-retained")
+                result["settledRecoveryRequiredWithOriginalJournal"] = True
+                ui.snapshot("full-disk-original-native-facts")
+                restart(result)
+                need(tree_inventory(project) == interrupted, "ordinary-restart-altered-original-recovery-state")
+                configure(ui, project)
+                result["originalJournalPreservedAcrossOrdinaryRestart"] = True
             ui.click("Inspect image recovery", category="button")
             try:
                 ui.observe_label("Inspected image recovery action", contains=True, timeout=15)
