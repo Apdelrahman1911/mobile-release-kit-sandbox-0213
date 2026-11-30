@@ -1052,9 +1052,10 @@ def main(work, action, mode):
             from installation_window import window, maintenance
             record("native-window", lambda result: window(ui, work, result))
             record("maintenance", lambda result: maintenance(ui, work, result))
-        elif mode == "workflow-files":
+        elif mode in {"workflow-files", "workflow-preview-integrity"}:
             from workflow_files import exercise
-            record(mode, lambda result: exercise(ui, work, result, pick=pick_project))
+            record(mode, lambda result: exercise(ui, work, result, pick=pick_project,
+                                                 strict_preview=mode == "workflow-preview-integrity"))
         elif mode == "metadata-root":
             from metadata_root import exercise
             record(mode, lambda result: exercise(ui, work, result, pick=pick_project))
@@ -1200,7 +1201,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "android-upload-key": 1, "android-helper": 1, "fresh-empty-vault": 1, "fresh-vault-profile": 1, "fresh-vault-continuation": 1, "fresh-vault-denied-permissions": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "cli-restart-scope": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "initialization-concurrent-change": 1, "project-draft-scope": 1, "xcode-prerequisites": 1, "ios-archive-cancel": 1, "ios-archive-local": 1, "ios-archive-pinned": 1, "metadata-root": 1, "workflow-files": 1, "installation-window": 2, "installation-integrity": 2, "store-cli-gates": 2, "workspace-recovery": 2, "renderer-restart": 1, "renderer-force-restart": 1, "cli-version-diagnosis": 1, "apfs-recovery": 1, "apfs-listing": 1, "apfs-listing-reopen": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-local-init": 1, "git-index-race": 1, "git-rename": 1, "git-switch": 1, "git-switch-same-tip": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-jpeg": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "android-upload-key": 1, "android-helper": 1, "fresh-empty-vault": 1, "fresh-vault-profile": 1, "fresh-vault-continuation": 1, "fresh-vault-denied-permissions": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "cli-restart-scope": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "initialization-concurrent-change": 1, "project-draft-scope": 1, "xcode-prerequisites": 1, "ios-archive-cancel": 1, "ios-archive-local": 1, "ios-archive-pinned": 1, "metadata-root": 1, "workflow-files": 1, "workflow-preview-integrity": 1, "installation-window": 2, "installation-integrity": 2, "store-cli-gates": 2, "workspace-recovery": 2, "renderer-restart": 1, "renderer-force-restart": 1, "cli-version-diagnosis": 1, "apfs-recovery": 1, "apfs-listing": 1, "apfs-listing-reopen": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-local-init": 1, "git-index-race": 1, "git-rename": 1, "git-switch": 1, "git-switch-same-tip": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-jpeg": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 

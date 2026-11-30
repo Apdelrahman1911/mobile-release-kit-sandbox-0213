@@ -1,6 +1,7 @@
 """Separate read-only workflow proposals from native local workflow writes."""
 
 import base64
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -10,7 +11,7 @@ from macos_release_ui import need, until
 from mobile_release.api._github_setup import propose_github_setup
 
 
-def exercise(ui, work, result, *, pick):
+def exercise(ui, work, result, *, pick, strict_preview=False):
     spec = Path("desktop/native/macos-normal-ui/MRKNormalAppUITests/Fixtures/normal-project-v1.json")
     data = json.loads(spec.read_bytes())
     dec = lambda item: base64.b64decode(item, validate=True)
@@ -44,9 +45,20 @@ def exercise(ui, work, result, *, pick):
                 ui.observe_label(name, contains=True)
             need(tree_inventory(project) == pristine, "passive-workflow-preview-changed-fixture")
             result["fourExactPathsInReadOnlyPreview"] = True
+            if strict_preview:
+                receipts = []
+                for name, body in expected.items():
+                    digest = hashlib.sha256(body).hexdigest()
+                    ui.click(name, contains=True, category="disclosuretriangle")
+                    ui.observe_label(f"{len(body)} UTF-8 bytes", contains=True)
+                    ui.observe_label(digest, contains=True)
+                    receipts.append({"path":name, "byteCount":len(body), "sha256":digest})
+                    ui.click(name, contains=True, category="disclosuretriangle")
+                need(tree_inventory(project) == pristine, "expanded-passive-preview-changed-fixture")
+                result["fourOriginalPreviewDigestAndByteCountReadBack"] = receipts
 
         except Exception:
-            if ui.ownership_conflict:
+            if strict_preview or ui.ownership_conflict:
                 raise
             result["optionalPreviewDidNotReturnOriginalFourPaths"] = True
             need(tree_inventory(project) == pristine, "optional-preview-attempt-changed-fixture")
@@ -80,7 +92,14 @@ def exercise(ui, work, result, *, pick):
         result["fourExactReviewedCallerBytesPersisted"] = True
         candidate = project / ".github/workflows/mobile-candidate.yml"
         customization = b"# Disposable exact user-owned change remains unchanged\n" + candidate.read_bytes()
-        candidate.write_bytes(customization)
+        if strict_preview:
+            original_inode = candidate.stat().st_ino
+            replacement = candidate.with_suffix(".test-replacement")
+            replacement.write_bytes(customization)
+            replacement.replace(candidate)
+            need(candidate.stat().st_ino != original_inode, "disposable-customization-did-not-replace-original-inode")
+        else:
+            candidate.write_bytes(customization)
         customized = tree_inventory(project)
         ui.click("Review local workflow files", category="button")
         try:
