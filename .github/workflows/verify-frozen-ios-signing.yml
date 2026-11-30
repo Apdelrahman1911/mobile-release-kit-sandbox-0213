@@ -16,12 +16,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TOOLING_SHA: 511c6b6d11e88f7aacc290b5df3d13d46da372f9
-  TOOLING_TREE: e4f41fb0dc546924e1c286b9e335bddf7347292f
-  BUILD_RUN: '46289878401'
-  CARRIER_RUN: '46302897782'
-  INSTALL_SHA: a8dbfc04a668545f4c826c347bd0ef8cf42b4deb7d38a0e3fae1790c60f0eded
-  CORE_SHA: 1d154599a1cdcbd7ac9c29bf0763dc13de6ba589b28eb228e0f4be9c5624fe5a
+  TOOLING_SHA: 61f6a0ce34ac3ed496f9c14026574a9e4c5ee783
+  TOOLING_TREE: a718efa9d1c045ba86bf6faae899a6d9014169fe
+  BUILD_RUN: '46379704766'
+  CARRIER_RUN: '46399475759'
+  INSTALL_SHA: cdebd642cafa19179951aa3ed98fb9a59cd1190388ae520f934e02e8d1d9c1dc
+  CORE_SHA: 35fccd6ef7c0f5ceaacded78c2c1855247eef71e2297a6d16627e2d456932103
   DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
 
 jobs:
@@ -64,8 +64,8 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           repository: Apdelrahman1911/mobile-release-kit
-          run-id: '46302897782'
-          name: macos-release-frozen-511c6b6d11e88f7aacc290b5df3d13d46da372f9-46302897782-1
+          run-id: '46399475759'
+          name: macos-release-frozen-61f6a0ce34ac3ed496f9c14026574a9e4c5ee783-46399475759-1
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/mrk-frozen-media
       - name: Verify and extract the pinned signed Core without credentials
@@ -176,6 +176,7 @@ jobs:
     timeout-minutes: 42
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         scenario: ${{ fromJSON(inputs.lane == 'play-only' && '["play-wif"]' || inputs.lane == 'apple-only' && '["bundle-read","signed-ios"]' || inputs.lane == 'github-only' && '["github-read"]' || '["bundle-read","signed-ios","github-read"]') }}
     environment: mobile-candidate
@@ -209,8 +210,8 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           repository: Apdelrahman1911/mobile-release-kit
-          run-id: '46302897782'
-          name: macos-release-frozen-511c6b6d11e88f7aacc290b5df3d13d46da372f9-46302897782-1
+          run-id: '46399475759'
+          name: macos-release-frozen-61f6a0ce34ac3ed496f9c14026574a9e4c5ee783-46399475759-1
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/asc-exact-media
       - name: Verify all attestations and match the original package
