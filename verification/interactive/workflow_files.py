@@ -7,6 +7,7 @@ import tempfile
 
 from fixtures import tree_inventory
 from macos_release_ui import need, until
+from mobile_release.api._github_setup import propose_github_setup
 
 
 def exercise(ui, work, result, *, pick):
@@ -15,8 +16,12 @@ def exercise(ui, work, result, *, pick):
     dec = lambda item: base64.b64decode(item, validate=True)
     with tempfile.TemporaryDirectory(prefix="mrk-normal-project-", dir="/private/tmp") as fixture:
         project = Path(fixture).resolve(strict=True) / "project"
-        expected = {Path(k).relative_to("project").as_posix(): dec(v) for k, v in data["stages"]["workflows"].items()}
-        need(len(expected) == 4 and all(k.startswith(".github/workflows/") for k in expected), "invalid-exact-workflow-fixture")
+        draft = json.loads(dec(data["files"]["project/release/mobile-release.json"]))
+        proposal = propose_github_setup(draft, "Example/mobile-release-kit", "a" * 40, None)
+        expected = {row["path"]: row["content"].encode("utf-8") for row in proposal["workflows"]}
+        fixture_paths = {Path(k).relative_to("project").as_posix() for k in data["stages"]["workflows"]}
+        need(proposal["state"] == "proposed" and set(expected) == fixture_paths and len(expected) == 4,
+             "invalid-current-exact-workflow-fixture")
         for name, encoded in data["files"].items():
             if name.startswith("project/"):
                 destination = project.parent / name
@@ -71,5 +76,21 @@ def exercise(ui, work, result, *, pick):
         until(exact, 25, "the-four-exact-reviewed-workflows-did-not-persist")
         actual = tree_inventory(project)
         need({k: v for k, v in actual.items() if k not in expected} == pristine, "reviewed-workflows-wrote-unrelated-files")
+        ui.observe_label("Reviewed local workflow bundle installed", role="heading")
         result["fourExactReviewedCallerBytesPersisted"] = True
+        candidate = project / ".github/workflows/mobile-candidate.yml"
+        customization = b"# Disposable exact user-owned change remains unchanged\n" + candidate.read_bytes()
+        candidate.write_bytes(customization)
+        customized = tree_inventory(project)
+        ui.click("Review local workflow files", category="button")
+        try:
+            ui.observe_label("Local workflow bundle refused", role="heading", timeout=17)
+        except AssertionError:
+            ui.click("Check workflow status", category="button", region="Local GitHub workflow files")
+            ui.observe_label("Local workflow bundle refused", role="heading", timeout=26)
+        ui.observe_label("existing_workflow_differs", contains=True)
+        need(not ui.command("element.find", selector={"label": review, "role": "button", "enabled": True})["nodes"]
+             and tree_inventory(project) == customized and candidate.read_bytes() == customization,
+             "customized-caller-received-authority-or-changed-project")
+        result["exactCustomizedCallerRefusedWithoutAnyChange"] = True
         result["passed"] = True
