@@ -12,7 +12,7 @@ from macos_release_ui import need, until
 from mobile_release.init_transaction import IMAGE_STATE_NAMES
 
 
-def exercise(ui, work, result, *, configure, pick, restart=None, fixed_staging=False):
+def exercise(ui, work, result, *, configure, pick, restart=None, close=None, fixed_staging=False):
     from shutil import copytree
 
     fixture = work / "MRK Verification Android"
@@ -185,5 +185,9 @@ def exercise(ui, work, result, *, configure, pick, restart=None, fixed_staging=F
             need(tree_inventory(project) == actual and tree_inventory(fixture) == baseline_fixture,
                  "restart-changed-the-settled-image-or-independent-project")
             result["committedReplacementPersistedAfterRestart"] = True
+            close()
+            result["reopenedSignedAppQuitNormallyBeforeDetach"] = True
+            need(tree_inventory(project) == actual and file.read_bytes() == exact_input,
+                 "ordinary-quit-changed-the-committed-files")
     need(result.get("isolatedVolumeDetached"), "disposable-volume-did-not-detach")
     result["passed"] = True

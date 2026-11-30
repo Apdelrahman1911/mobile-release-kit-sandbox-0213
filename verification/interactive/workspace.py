@@ -952,14 +952,18 @@ def main(work, action, mode):
         finally:
             save()
 
-    def ordinary_restart(result):
-        nonlocal connection, client
+    def ordinary_quit():
         old = ui.payload_pid()
         ui.keys("command", "q")
         ui.node("Quit and discard unsaved drafts?", category="statictext", contains=True)
         ui.click("Quit", category="button")
         until(lambda: macos_release_ui.call("/usr/bin/pgrep", "-f", macos_release_ui.PAYLOAD_PATTERN,
               check=False).returncode == 1, 22, "normal-original-payload-did-not-quit")
+        return old
+
+    def ordinary_restart(result):
+        nonlocal connection, client
+        old = ordinary_quit()
         result["originalAppQuitNormally"] = True
         macos_release_ui.call("/usr/bin/open", "-a", str(APP))
         new = until(lambda: ui.reopened_payload_pid(old), 18, "signed-reopened-payload-not-observed")
@@ -993,7 +997,8 @@ def main(work, action, mode):
             from apfs_listing_recovery import exercise
             result_restart = ordinary_restart if mode != "apfs-listing" else None
             record(mode, lambda result: exercise(ui, work, result, configure=configure_listing, pick=pick_image,
-                                                 restart=result_restart, fixed_staging=mode == "apfs-listing-patched"))
+                                                 restart=result_restart, close=ordinary_quit,
+                                                 fixed_staging=mode == "apfs-listing-patched"))
         elif mode == "apfs-recovery":
             from apfs_recovery import exercise
             record(mode, lambda result: exercise(ui, work, result, need=need, pick=pick_project,
