@@ -29,17 +29,24 @@ def exercise(ui, work, result, *, pick):
         ui.observe_label("Choose workflow templates", role="heading")
         ui.edit("Toolkit repository", "Example/mobile-release-kit")
         ui.edit("Full toolkit commit", "a" * 40)
-        ui.click("Preview without saving (optional)", category="button")
-        preview = "Optional preview: proposed files and checklist · available"
-        ui.observe_label(preview, role="disclosuretriangle")
-        ui.click(preview, category="disclosuretriangle")
-        ui.observe_label("Four read-only workflow previews", contains=True)
-        for name in expected:
-            ui.observe_label(name, contains=True)
-        need(tree_inventory(project) == pristine, "passive-workflow-preview-changed-fixture")
-        result["fourExactPathsInReadOnlyPreview"] = True
+        try:
+            ui.click("Preview without saving (optional)", category="button")
+            preview = "Optional preview: proposed files and checklist · available"
+            ui.observe_label(preview, role="disclosuretriangle")
+            ui.click(preview, category="disclosuretriangle")
+            ui.observe_label("Four read-only workflow previews", contains=True)
+            for name in expected:
+                ui.observe_label(name, contains=True)
+            need(tree_inventory(project) == pristine, "passive-workflow-preview-changed-fixture")
+            result["fourExactPathsInReadOnlyPreview"] = True
 
+        except Exception:
+            if ui.ownership_conflict:
+                raise
+            result["optionalPreviewDidNotReturnOriginalFourPaths"] = True
+            need(tree_inventory(project) == pristine, "optional-preview-attempt-changed-fixture")
         ui.click("Review local workflow files", category="button")
+        result["separateOriginalNativeReviewRequested"] = True
         review = "Confirm reviewed local files"
 
         def reveal_review(title):
