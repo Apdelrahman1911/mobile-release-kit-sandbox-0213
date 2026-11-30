@@ -28,37 +28,43 @@ def initialize_local(ui, work, result, choose_project):
         choose_project(ui, project)
         ui.page("GitHub")
         ui.click("Connect", category="radiobutton", region="GitHub tasks")
-        ui.click("Check local Git actions", category="button", region=writer)
+        def press(label, region):
+            selector = ui.selector(label, category="button", enabled=True, region=region)
+            ui.scroll_to(selector, None)
+            ui.node(label, category="button", region=region, enabled=True, actionable=True)
+            ui.click(label, category="button", region=region)
+
+        press("Check local Git actions", writer)
 
         def review():
-            ui.click("Review Git setup", category="button", region=setup)
+            press("Review Git setup", setup)
             try:
                 button = ui.observe_label("Create local repository", role="button", timeout=12)
             except AssertionError:
-                ui.click("Check action", category="button", region=writer)
+                press("Check action", writer)
                 button = ui.observe_label("Create local repository", role="button", timeout=26)
             need(not button["enabled"] and not git.exists() and tree_inventory(project) == baseline,
                  "initialization-changed-files-before-explicit-consent")
 
         review()
-        ui.click("Close review, keep draft", category="button", region=writer)
+        press("Close review, keep draft", writer)
         until(lambda: not ui.command("element.find", selector={"label": "Create local repository", "role": "button"})["nodes"],
               18, "cancelled-original-git-review-still-visible")
         need(tree_inventory(project) == baseline and not git.exists(), "cancelled-git-setup-changed-files")
         result["cancelledEmptyRepositoryReviewWithoutMutation"] = True
         review()
         ui.check_review_box("I reviewed this folder. Create only its empty local Git repository.", contains=True)
-        ui.click("Create local repository", category="button", region="Review local Git initialization")
+        press("Create local repository", "Review local Git initialization")
         try:
             ui.observe_label("Local repository created", role="heading", timeout=14)
         except AssertionError:
-            ui.click("Check action", category="button", region=writer)
+            press("Check action", writer)
             ui.observe_label("Local repository created", role="heading", timeout=25)
         result["nativeEmptyRepositoryCreationConfirmed"] = True
         need((git / "HEAD").read_bytes() == b"ref: refs/heads/main\n" and not (git / "index").exists(),
              "git-init-changed-exact-head-or-created-index")
         ui.click("Check local Git access", category="button")
-        ui.click("Refresh changes", category="button", region=changes)
+        press("Refresh changes", changes)
         ui.observe_label("Local Git read finished", role="heading")
         need(not ui.command("element.find", selector={"label": "Review Git setup", "role": "button", "enabled": True})["nodes"],
              "existing-repository-offered-repeat-initialization")

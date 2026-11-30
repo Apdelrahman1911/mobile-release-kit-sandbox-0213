@@ -70,17 +70,19 @@ def exercise(ui, work, result, *, configure, pick, restart=None):
         result["pressureClearedAndIndependentSourcePreserved"] = True
         if result["originalOutcomeHeadings"] == ["Image recovery needs attention"]:
             if restart:
-                ui.click("Native outcome, not a retry receipt", category="disclosuretriangle", contains=True)
-                ui.observe_label("recovery_required", contains=True)
-                ui.observe_label("settled", contains=True)
+                ui.observe_label("This project needs a separate image recovery inspection", contains=True)
                 interrupted = tree_inventory(project)
-                need(interrupted != pristine and not target.exists(), "expected-original-journal-not-retained")
-                result["settledRecoveryRequiredWithOriginalJournal"] = True
-                ui.snapshot("full-disk-original-native-facts")
+                journal = {key: value for key, value in interrupted.items() if key not in pristine}
+                need(journal and not target.exists(), "expected-original-journal-not-retained")
+                result["recoveryPromptAndRetainedJournalObserved"] = True
                 restart(result)
                 need(tree_inventory(project) == interrupted, "ordinary-restart-altered-original-recovery-state")
-                configure(ui, project)
                 result["originalJournalPreservedAcrossOrdinaryRestart"] = True
+                if not ui.command("element.find", selector={"label": project.name, "role": "heading"})["nodes"]:
+                    from workspace import pick_project
+                    pick_project(ui, project)
+                ui.project_name = project.name
+                ui.page("Store listing")
             ui.click("Inspect image recovery", category="button")
             try:
                 ui.observe_label("Inspected image recovery action", contains=True, timeout=15)
