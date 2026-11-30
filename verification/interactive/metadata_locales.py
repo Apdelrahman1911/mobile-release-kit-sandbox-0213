@@ -143,7 +143,7 @@ def exercise(ui, work, result, *, need, pick, select, inventory):
     select(ui, "Language", "android / en-US")
     need(get("Short description") == draft, "ios-save-lost-android-draft")
     android_draft = {
-        "title.txt": ("Title", "Updated public fixture"),
+        "title.txt": ("App title", "Updated public fixture"),
         "short_description.txt": ("Short description", draft),
         "full_description.txt": ("Full description", "Updated full public description."),
     }

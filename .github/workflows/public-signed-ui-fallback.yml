@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        group: [android-helper, fresh-vault-continuation]
+        group: [project-draft-scope]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:
@@ -125,7 +125,7 @@ jobs:
               suite="${VALIDATION_GROUP#stock-}" ;;
           esac
           python -I -B desktop/tools/macos_release_ui.py install "$RUNNER_TEMP/exact-batch-media" "$MRK_BATCH_WORK" --suite "$suite"
-          if [[ "$VALIDATION_GROUP" == metadata-locales || "$VALIDATION_GROUP" == xcode-prerequisites ]]; then
+          if [[ "$VALIDATION_GROUP" == metadata-locales || "$VALIDATION_GROUP" == xcode-prerequisites || "$VALIDATION_GROUP" == project-draft-scope ]]; then
             python -I -B "$GITHUB_WORKSPACE/sandbox/verification/interactive/metadata_locales.py" "$MRK_BATCH_WORK"
           fi
       - name: Launch the signed app before connecting the UI driver
