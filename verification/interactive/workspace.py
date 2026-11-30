@@ -507,6 +507,42 @@ def initialize(ui, work, source, result, finish):
     ui.image("initialization-customized-refusal")
 
 
+def initialization_concurrent_change(ui, work, source, result):
+    from shutil import copytree
+
+    project = work / "MRK Concurrent Initialization"
+    copytree(work / "MRK Verification Android", project)
+    config = project / "release/mobile-release.json"
+    pick_project(ui, project)
+    ui.click("Advanced: prepare release files together", category="disclosuretriangle", contains=True)
+    config.replace(work / "retained-original-release-config.json")
+    baseline = tree_inventory(project)
+    ui.edit("Toolkit repository (owner/repo)", "Apdelrahman1911/mobile-release-kit")
+    ui.edit("Full toolkit commit", source)
+    ui.click("Review initialization", category="button")
+    ui.observe_label("Complete local file plan", role="heading")
+    need(tree_inventory(project) == baseline, "initialization-review-modified-original-fixture")
+    omission = project / ".gitignore"
+    with omission.open("ab") as stream:
+        stream.write(b"\n# Work added by the fixture owner while the review was open.\n")
+    concurrent = tree_inventory(project)
+    need(concurrent != baseline, "fixture-external-edit-did-not-occur")
+    result["originalReviewedFilesObservedBeforeExternalChange"] = True
+    consent = "I reviewed the complete plan above and confirm these local file creations and ignore additions."
+    ui.check_review_box(consent)
+    ui.click("Initialize project", category="button")
+    try:
+        ui.observe_label("This attempt did not confirm initialization", contains=True, timeout=15)
+    except AssertionError:
+        ui.click("Check status", category="button", region="Project initialization")
+        ui.observe_label("This attempt did not confirm initialization", contains=True, timeout=30)
+    ui.observe_label("stale_revision", contains=True)
+    need(tree_inventory(project) == concurrent and not config.exists(),
+         "stale-initialization-overwrote-a-concurrent-owner-change")
+    result["originalAttemptRefusedAndConcurrentChangesPreserved"] = True
+    result["passed"] = True
+
+
 def configure_listing(ui, project):
     pick_project(ui, project)
     ui.page("Store listing")
@@ -892,6 +928,8 @@ def main(work, action, mode):
             from project_draft_scope import exercise
             record(mode, lambda result: exercise(ui, work, result, pick=pick_project,
                                                  select=menu, restart=ordinary_restart))
+        elif mode == "initialization-concurrent-change":
+            record(mode, lambda result: initialization_concurrent_change(ui, work, source, result))
         elif mode == "metadata-locales":
             from metadata_locales import exercise
             record(mode, lambda result: exercise(ui, work, result, need=need, pick=pick_project,
@@ -1018,7 +1056,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "android-upload-key": 1, "android-helper": 1, "fresh-vault-profile": 1, "fresh-vault-continuation": 1, "fresh-vault-denied-permissions": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "cli-restart-scope": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "project-draft-scope": 1, "xcode-prerequisites": 1, "ios-archive-cancel": 1, "metadata-root": 1, "workflow-files": 1, "installation-window": 2, "installation-integrity": 2, "store-cli-gates": 2, "workspace-recovery": 2, "renderer-restart": 1, "renderer-force-restart": 1, "cli-version-diagnosis": 1, "apfs-recovery": 1, "apfs-listing": 1, "apfs-listing-reopen": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-local-init": 1, "git-index-race": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-jpeg": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "android-upload-key": 1, "android-helper": 1, "fresh-vault-profile": 1, "fresh-vault-continuation": 1, "fresh-vault-denied-permissions": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "cli-restart-scope": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "initialization-concurrent-change": 1, "project-draft-scope": 1, "xcode-prerequisites": 1, "ios-archive-cancel": 1, "metadata-root": 1, "workflow-files": 1, "installation-window": 2, "installation-integrity": 2, "store-cli-gates": 2, "workspace-recovery": 2, "renderer-restart": 1, "renderer-force-restart": 1, "cli-version-diagnosis": 1, "apfs-recovery": 1, "apfs-listing": 1, "apfs-listing-reopen": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-local-init": 1, "git-index-race": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-jpeg": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
