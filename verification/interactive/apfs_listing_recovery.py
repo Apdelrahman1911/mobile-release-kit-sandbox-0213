@@ -101,8 +101,12 @@ def exercise(ui, work, result, *, configure, pick, restart=None, fixed_staging=F
                      "pressure-changed-existing-image-or-left-files-in-the-journal")
                 need(result["originalOutcomeHeadings"] == ["Image review ended"], "patched-staging-did-not-settle")
                 ui.click("Native outcome, not a retry receipt", category="disclosuretriangle")
-                for label in ("not_started", "clean", "settled", "filesystem_error"):
-                    ui.observe_label(label)
+                evidence, labels = ui.console_labels("original-apfs-settlement")
+                expected_labels = {"not_started": 1, "clean": 1, "settled": 2, "filesystem_error": 1}
+                need({"Journal", "Core reason", "Native finality"}.issubset(labels) and
+                     all(labels.count(label) == count for label, count in expected_labels.items()),
+                     "rendered-original-apfs-settlement-did-not-match")
+                result["originalSettlementConsoleEvidence"] = evidence
                 need(not any(os.path.lexists(project / name) for name in IMAGE_STATE_NAMES),
                      "patched-original-retained-a-journal-directory")
                 result["originalEnospcSettledCleanlyWithExistingFilesPreserved"] = True

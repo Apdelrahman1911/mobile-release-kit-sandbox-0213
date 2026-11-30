@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 
 from fixtures import tree_inventory
-from macos_release_ui import CONSOLE_OCR, call, need, until
+from macos_release_ui import need, until
 from mobile_release.api._github_setup import propose_github_setup
 
 
@@ -20,14 +20,12 @@ def read_preview_metadata(ui, path, byte_count, digest):
 
     # WebKit can omit the expanded metadata from the accessibility snapshot.
     # Read the original rendered labels from a snapshot-bound signed app frame.
-    screenshot = ui.image(f"{Path(path).stem}-preview-integrity")
-    rows = json.loads(call("/usr/bin/swift", str(CONSOLE_OCR), str(screenshot), timeout=45).stdout)
-    labels = [row["text"] for row in rows]
+    screenshot, labels = ui.console_labels(f"{Path(path).stem}-preview-integrity")
     need(any(count_label in label and "Core-reported SHA256" in label for label in labels),
          "rendered-workflow-preview-byte-count-did-not-match")
     need(digest in labels, "rendered-workflow-preview-digest-did-not-match")
     return {"path": path, "byteCount": byte_count, "sha256": digest,
-            "observedVia": "console-screenshot", "evidence": screenshot.name}
+            "observedVia": "console-screenshot", "evidence": screenshot}
 
 
 def exercise(ui, work, result, *, pick, strict_preview=False):
