@@ -1,6 +1,8 @@
+diff --git a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift b/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
+index 15bd5cf..b87b58e 100644
 --- a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
 +++ b/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
-@@ -109,11 +109,11 @@
+@@ -109,11 +109,11 @@ final class NormalAppUITests: XCTestCase {
              // Last ENTERED fixed step only; never completion or a new observation.
              if engineeringDiagnostic && firstFailure == nil { engineeringPhase = phase }
          }
@@ -15,7 +17,7 @@
                    (now + seconds).isFinite, now + seconds > now else {
                  throw Refusal.condition("case clock unavailable")
              }
-@@ -600,15 +600,15 @@
+@@ -600,15 +600,15 @@ final class NormalAppUITests: XCTestCase {
          }
      }
  
@@ -34,7 +36,7 @@
                                    iosRecovery: iosRecovery, engineeringDiagnostic: engineeringDiagnostic,
                                    projectDiagnostic: projectRequireDiagnosticMethod?.diagnosesLaunch == true)
          caseClock = clock
-@@ -5462,12 +5462,12 @@
+@@ -5462,12 +5462,12 @@ final class NormalAppUITests: XCTestCase {
          try reveal(ready, in: renderer, line: line); ready.click() // Exactly one Apply.
          try waitGone(dialog)
      }
@@ -50,7 +52,23 @@
          // XCTest's predicate waiter can report timeout even when the original
          // window has one matching sheet. Observe that sheet directly and
          // check the same deadline again after the original AX calls return.
-@@ -5814,7 +5814,7 @@
+@@ -5731,6 +5731,7 @@ final class NormalAppUITests: XCTestCase {
+     @MainActor private func launchForJourney(profile: SourceProfile = .sameBuild,
+                                              guided: Bool = false,
+                                              acceptsCurrentProjectPicker: Bool = false,
++                                             stopsAtOriginalRenderer: Bool = false,
+                                              diagnosticOrdinal: UInt8? = nil) throws -> (XCUIApplication, XCUIElement, XCUIElement) {
+         _ = try admittedJourneyApplication(profile: profile) // Defaults remain exact same-build.
+         let app = try launchOrdinaryApplication()
+@@ -5756,6 +5757,7 @@ final class NormalAppUITests: XCTestCase {
+         try require(observedReadyCount == 1, "ordinary first-party renderer is missing or ambiguous")
+         let renderer = rendererQuery.element(boundBy: 0)
+         // End shared journey bounded renderer readiness.
++        if stopsAtOriginalRenderer { return (app, window, renderer) }
+         projectLaunchStage(.dashboard)
+         if guided {
+             try require(profile == .currentCandidateOrdinary, "guided observation requires the current signed candidate")
+@@ -5814,7 +5816,7 @@ final class NormalAppUITests: XCTestCase {
      }
      @MainActor private func privateStatus(_ storage: XCUIElement, action: String,
                                           phase: String = "idle", mutation: Bool = false) throws {
@@ -59,13 +77,10 @@
                                         timeout: 48, failures: Self.privateInputFailures)
          try privateValue(storage, original, label: "Private-input operation action", value: action, timeout: 48)
          try privateValue(storage, original, label: "Private-input operation phase", value: phase, timeout: 48)
-@@ -6481,6 +6481,530 @@
-             let observation = renderer.staticTexts.matching(NSPredicate(format: "label == %@ OR title == %@ OR value == %@",
-                                                                           label, label, label))
-             if observation.count != 0 { print("MRK_RELEASE_CLI_ACCESS_STATE=\(kind)") }
-+        }
-+    }
-+
+@@ -6484,6 +6486,542 @@ final class NormalAppUITests: XCTestCase {
+         }
+     }
+ 
 +    @MainActor func testTargetedSignedIOSBuildAndReimport() throws {
 +        continueAfterFailure = false
 +        executionTimeAllowance = 900
@@ -391,12 +406,18 @@
 +            throw Refusal.condition("approved protected federation identifiers not available")
 +        }
 +        let (app, window, renderer) = try launchForJourney(
-+            profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true)
++            profile: normalJourneyProfile(for: "project-test.xcresult"), stopsAtOriginalRenderer: true)
 +        let fixture = LocalFixture()
 +        ownedFixture = fixture
 +        try fixture.prepare(.projectEdits)
 +        try stage("play-wif-exact-disposable-project") {
++            let navigation = try waitElement(named(renderer, "Workspace navigation"), in: renderer, timeout: 20)
++            try press(navigation, "Overview", renderer: renderer, timeout: 20)
++            _ = try waitElement(renderer.staticTexts.matching(identifier: "Prepare a local build, one clear step at a time."),
++                                in: renderer, timeout: 24)
++            try checkOriginalOwners()
 +            let opener = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true)
++            try reveal(opener, in: renderer)
 +            opener.click()
 +            let picker = try waitForGuidedProjectPicker(window, timeout: 22)
 +            try goToFolder(picker, path: fixture.projectPath)
@@ -478,12 +499,18 @@
 +                    token.unicodeScalars.allSatisfy { $0.isASCII && !CharacterSet.whitespacesAndNewlines.contains($0) },
 +                    "protected sandbox GitHub input was refused")
 +        let (app, window, renderer) = try launchForJourney(
-+            profile: normalJourneyProfile(for: "project-test.xcresult"), guided: true, acceptsCurrentProjectPicker: true)
++            profile: normalJourneyProfile(for: "project-test.xcresult"), stopsAtOriginalRenderer: true)
 +        let fixture = LocalFixture()
 +        ownedFixture = fixture
 +        try fixture.prepare(.projectEdits)
 +        try stage("github-original-fixture") {
++            let navigation = try waitElement(named(renderer, "Workspace navigation"), in: renderer, timeout: 20)
++            try press(navigation, "Overview", renderer: renderer, timeout: 20)
++            _ = try waitElement(renderer.staticTexts.matching(identifier: "Prepare a local build, one clear step at a time."),
++                                in: renderer, timeout: 24)
++            try checkOriginalOwners()
 +            let picker = try waitElement(currentProjectFolderControls(renderer), in: renderer, enabled: true)
++            try reveal(picker, in: renderer)
 +            picker.click()
 +            let sheet = try waitForGuidedProjectPicker(window, timeout: 22)
 +            try goToFolder(sheet, path: fixture.projectPath)
@@ -587,10 +614,13 @@
 +            try click(sheet.buttons.matching(identifier: "Quit"), "the original Quit was unavailable")
 +            try completeNormalQuit(app)
 +            try acceptFinalScenario()
-         }
-     }
- 
-@@ -8809,7 +9333,7 @@
++        }
++    }
++
+     @MainActor func testCurrentGuidedWorkspaceAndCli() throws {
+         projectRequireDiagnosticMethod = .guidedWorkspace
+         defer { projectRequireDiagnosticMethod = nil }
+@@ -8809,7 +9347,7 @@ final class NormalAppUITests: XCTestCase {
          defer { packagedRequireDiagnosticActive = false }
          continueAfterFailure = false
          executionTimeAllowance = 900
