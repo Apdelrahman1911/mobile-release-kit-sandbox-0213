@@ -333,13 +333,17 @@ def branch_mutations(ui, work, result, choose_project, menu, lane="all"):
             return
         # The create field is the only same-named input outside the rename section.
         selector = {"label": "New local branch name", "role": "textfield"}
-        _, anchor = ui.reveal("Review new local branch", category="button")
-        snapshot, field = create_branch_field(ui, selector)
-        if not field["visible"]:
-            position = anchor["bounds"]
-            ui.command("pointer.scroll", x=position["x"] + position["width"] // 2,
-                       y=position["y"] + position["height"] // 2, dy=-4)
+        _, anchor = ui.reveal("Read local branches", category="button", enabled=True)
+        position = anchor["bounds"]
+        x = position["x"] + position["width"] // 2
+        y = position["y"] + position["height"] // 2
+        for _ in range(12):
             snapshot, field = create_branch_field(ui, selector)
+            if field["visible"]:
+                break
+            raw_bounds = field.get("raw_bounds")
+            delta = -5 if raw_bounds and raw_bounds["y"] < y else 5
+            ui.command("pointer.scroll", x=x, y=y, dy=delta)
         need(field["visible"] and field["enabled"], "original-create-field-not-actionable")
         ui.command("element.click", snapshot_id=snapshot, id=field["id"])
         ui.keys("command", "a")
@@ -354,6 +358,9 @@ def branch_mutations(ui, work, result, choose_project, menu, lane="all"):
              observe_git("rev-parse", "refs/heads/" + created) == original_head and version.read_bytes() == original_bytes,
              "branch-create-changed-checkout")
         result["exactBranchCreate"] = True
+        if lane == "branches":
+            result["passed"] = True
+            return
         reload()
         ui.edit("New local branch name", renamed, region="Rename current local branch")
         review("Review branch rename", "Rename this local branch", "Rename current local branch")

@@ -395,7 +395,7 @@ def git_write_fixture(work, env, result):
     initial_index = (project / ".git/index").read_bytes()
     expected_files = {**initial_files, version: expected_new}
     env["TEST_RUNNER_MRK_BATCH_GIT_WRITE_PROJECT"] = str(project)
-    mode = {"git-recover": "recover", "git-rename": "rename", "git-switch": "switch", "git-switch-same-tip": "switch"}.get(result["case"], "all")
+    mode = {"git-recover": "recover", "git-branches": "recover", "git-rename": "rename", "git-switch": "switch", "git-switch-same-tip": "switch"}.get(result["case"], "all")
     env["TEST_RUNNER_MRK_BATCH_GIT_WRITE_MODE"] = mode
     end_refs = {b"refs/heads/mrk-switch-fixture": expected_tip}
     if mode == "recover":
