@@ -204,7 +204,20 @@ def branch_mutations(ui, work, result, choose_project, menu, lane="all"):
 
     def approve(checkbox, action, outcome, *, verify_index=None):
         ui.check_review_box(checkbox, contains=True)
-        ui.click(action, category="button")
+        if lane in {"git-rename", "git-switch"}:
+            selector = {"label": action, "role": "button", "enabled": True}
+            ui.scroll_to(selector, None)
+            nodes = ui.command("element.find", selector=selector)
+            _, target = ui.original_node(action, nodes)
+            bounds = target.get("bounds") or {}
+            need(target["visible"] and bounds.get("width", 0) >= 20 and bounds.get("height", 0) >= 12,
+                 "confirmed-git-action-is-not-actionable")
+            ui.command("pointer.click", x=bounds["x"] + bounds["width"] // 2,
+                       y=bounds["y"] + bounds["height"] // 2, settle="fast",
+                       settle_timeout_ms=2000, return_diff=True)
+            result["confirmedOriginalWriteControlInvoked"] = True
+        else:
+            ui.click(action, category="button")
         if verify_index is not None:
             # Check the real Git bytes independently of renderer settlement.
             # A pending status cannot turn this into a repeated Apply.
@@ -216,7 +229,20 @@ def branch_mutations(ui, work, result, choose_project, menu, lane="all"):
             need(pending["enabled"], "original-git-status-control-disabled")
             ui.click("Check action", category="button", region="Local Git action status")
             result["originalApplyStatusChecked"] = True
-            ui.observe_label(outcome, role="heading", timeout=30)
+            try:
+                ui.observe_label(outcome, role="heading", timeout=30)
+            except AssertionError:
+                if lane in {"git-rename", "git-switch"}:
+                    original = ui.command("tree.snapshot", format="full", limit=800)["nodes"]
+                    owners = [n["id"] for n in original if n.get("name") == "Local Git action status"]
+                    if len(owners) == 1:
+                        prefix = owners[0] + "."
+                        result["retainedOriginalGitWriteReceipt"] = [
+                            {"role": n["role"], "text": n["text"] or n["name"]}
+                            for n in original if n["id"].startswith(prefix) and
+                            n["role"] in ("heading", "statictext") and (n["text"] or n["name"])
+                        ][:35]
+                raise
 
     def refresh_changes():
         until(lambda: ui.observe_label("Refresh changes", role="button", timeout=5)["enabled"],
