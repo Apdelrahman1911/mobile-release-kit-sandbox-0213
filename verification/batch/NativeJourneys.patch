@@ -2359,7 +2359,7 @@
                  try require(try iosCurrentArchiveIdentity(status) == pair, "iOS terminal status identity differs")
                  let text = try iosPublicText(status)
                  for required in ["iOS request finished", "Xcode version: known exit 0.", "iOS SDK selection: known exit 0.",
-@@ -9736,6 +10811,1298 @@
+@@ -9736,6 +10811,1307 @@
          print((candidateInputs ? "MRK_MACOS_ANDROID_CANDIDATE_INPUTS_UI=" : "MRK_MACOS_ANDROID_SIGNED_BUILD_UI=") + String(decoding: raw, as: UTF8.self))
      }
  
@@ -3391,6 +3391,8 @@
 +                         options: .regularExpression) != nil else {
 +            throw Refusal.condition("original disposable Git write fixture unavailable")
 +        }
++        let mode = ProcessInfo.processInfo.environment["MRK_BATCH_GIT_WRITE_MODE"] ?? "all"
++        try require(["all", "rename", "switch"].contains(mode), "invalid branch test variant")
 +        let project = URL(fileURLWithPath: path, isDirectory: true)
 +        let target = "mrk-switch-fixture"
 +        let created = "mrk-created-fixture"
@@ -3398,6 +3400,7 @@
 +        let index = project.appendingPathComponent(".git/index")
 +        let initialIndex = try Data(contentsOf: index)
 +        let head = project.appendingPathComponent(".git/HEAD")
++        let originalHead = try Data(contentsOf: project.appendingPathComponent(".git/refs/heads/main"))
 +        let version = project.appendingPathComponent("public/version.properties")
 +        let originalVersion = try Data(contentsOf: version)
 +        func ref(_ name: String) -> URL {
@@ -3475,78 +3478,84 @@
 +            try refresh()
 +            try press(writer, "Check local Git actions", renderer: renderer, timeout: 20)
 +        }
-+        try stage("batch-git-create-cancel-and-apply") {
-+            let fields = changes.textFields.matching(NSPredicate(format: "placeholderValue == %@", "release-1.2"))
-+            let input = try waitElement(fields, in: changes, enabled: true)
-+            try replace(input, with: created, renderer: renderer)
-+            try press(changes, "Review new local branch", renderer: renderer)
-+            _ = try reviewedAction("Review new local branch", action: "Create this local branch")
-+            try press(writer, "Close review, keep draft", renderer: renderer)
-+            try waitGone(changes.buttons.matching(identifier: "Create this local branch").element(boundBy: 0))
-+            try require(!FileManager.default.fileExists(atPath: ref(created).path), "cancel created a branch")
-+            try currentBranch("main")
-+            try require(try Data(contentsOf: index) == initialIndex, "cancel changed the Git index")
-+            try press(changes, "Review new local branch", renderer: renderer)
-+            let (apply, consent) = try reviewedAction("Review new local branch", action: "Create this local branch")
-+            try batchApprove(consent, enabling: apply, renderer: renderer, input: .pointer)
-+            try reveal(apply, in: renderer)
-+            try checkOriginalOwners()
-+            apply.click()
-+            let confirmed = writer.staticTexts.matching(identifier: "Local branch created")
-+            let check = writer.buttons.matching(identifier: "Check action")
-+            if !confirmed.firstMatch.waitForExistence(timeout: 5), check.count == 1, check.firstMatch.isEnabled {
-+                try press(writer, "Check action", renderer: renderer)
++        if mode == "all" {
++            try stage("batch-git-create-cancel-and-apply") {
++                let fields = changes.textFields.matching(NSPredicate(format: "placeholderValue == %@", "release-1.2"))
++                let input = try waitElement(fields, in: changes, enabled: true)
++                try replace(input, with: created, renderer: renderer)
++                try press(changes, "Review new local branch", renderer: renderer)
++                _ = try reviewedAction("Review new local branch", action: "Create this local branch")
++                try press(writer, "Close review, keep draft", renderer: renderer)
++                try waitGone(changes.buttons.matching(identifier: "Create this local branch").element(boundBy: 0))
++                try require(!FileManager.default.fileExists(atPath: ref(created).path), "cancel created a branch")
++                try currentBranch("main")
++                try require(try Data(contentsOf: index) == initialIndex, "cancel changed the Git index")
++                try press(changes, "Review new local branch", renderer: renderer)
++                let (apply, consent) = try reviewedAction("Review new local branch", action: "Create this local branch")
++                try batchApprove(consent, enabling: apply, renderer: renderer, input: .pointer)
++                try reveal(apply, in: renderer)
++                try checkOriginalOwners()
++                apply.click()
++                let confirmed = writer.staticTexts.matching(identifier: "Local branch created")
++                let check = writer.buttons.matching(identifier: "Check action")
++                if !confirmed.firstMatch.waitForExistence(timeout: 5), check.count == 1, check.firstMatch.isEnabled {
++                    try press(writer, "Check action", renderer: renderer)
++                }
++                try freshExactHeading("Local branch created", in: writer)
++                try currentBranch("main")
++                try require(try Data(contentsOf: ref(created)) == Data(contentsOf: ref("main"))
++                            && Data(contentsOf: index) == initialIndex && Data(contentsOf: version) == originalVersion,
++                            "branch creation changed current ref, file or index")
 +            }
-+            try freshExactHeading("Local branch created", in: writer)
-+            try currentBranch("main")
-+            try require(try Data(contentsOf: ref(created)) == Data(contentsOf: ref("main"))
-+                        && Data(contentsOf: index) == initialIndex && Data(contentsOf: version) == originalVersion,
-+                        "branch creation changed current ref, file or index")
 +        }
-+        try stage("batch-git-rename-preserves-custody") {
-+            try refresh()
-+            let section = try waitElement(named(changes, "Rename current local branch"), in: changes)
-+            let field = try waitElement(section.textFields.matching(identifier: "New local branch name"),
-+                                        in: section, enabled: true)
-+            try replace(field, with: renamed, renderer: renderer)
-+            try press(section, "Review branch rename", renderer: renderer)
-+            let (apply, consent) = try reviewedAction("Review local branch rename", action: "Rename this local branch")
-+            try batchApprove(consent, enabling: apply, renderer: renderer, input: .pointer)
-+            try reveal(apply, in: renderer)
-+            try checkOriginalOwners()
-+            apply.click()
-+            let confirmed = writer.staticTexts.matching(identifier: "Local branch renamed")
-+            let check = writer.buttons.matching(identifier: "Check action")
-+            if !confirmed.firstMatch.waitForExistence(timeout: 5), check.count == 1, check.firstMatch.isEnabled {
-+                try press(writer, "Check action", renderer: renderer)
++        if mode != "switch" {
++            try stage("batch-git-rename-preserves-custody") {
++                if mode == "all" { try refresh() }
++                let section = try waitElement(named(changes, "Rename current local branch"), in: changes)
++                let field = try waitElement(section.textFields.matching(identifier: "New local branch name"),
++                                            in: section, enabled: true)
++                try replace(field, with: renamed, renderer: renderer)
++                try press(section, "Review branch rename", renderer: renderer)
++                let (apply, consent) = try reviewedAction("Review local branch rename", action: "Rename this local branch")
++                try batchApprove(consent, enabling: apply, renderer: renderer, input: .pointer)
++                try reveal(apply, in: renderer)
++                try checkOriginalOwners()
++                apply.click()
++                let confirmed = writer.staticTexts.matching(identifier: "Local branch renamed")
++                let check = writer.buttons.matching(identifier: "Check action")
++                if !confirmed.firstMatch.waitForExistence(timeout: 5), check.count == 1, check.firstMatch.isEnabled {
++                    try press(writer, "Check action", renderer: renderer)
++                }
++                try freshExactHeading("Local branch renamed", in: writer)
++                try currentBranch(renamed)
++                try require(!FileManager.default.fileExists(atPath: ref("main").path), "old ref survived rename")
++                try require(try Data(contentsOf: ref(renamed)) == originalHead
++                            && Data(contentsOf: index) == initialIndex && Data(contentsOf: version) == originalVersion,
++                            "rename changed the commit, index, or tracked bytes")
 +            }
-+            try freshExactHeading("Local branch renamed", in: writer)
-+            try currentBranch(renamed)
-+            try require(!FileManager.default.fileExists(atPath: ref("main").path), "old ref survived rename")
-+            try require(try Data(contentsOf: ref(renamed)) == Data(contentsOf: ref(created))
-+                        && Data(contentsOf: index) == initialIndex && Data(contentsOf: version) == originalVersion,
-+                        "rename changed the commit, index, or tracked bytes")
 +        }
-+        try stage("batch-git-switch-exact-output") {
-+            try refresh()
-+            let section = try waitElement(named(changes, "Switch local branch"), in: changes)
-+            try select(section, label: "Local branch", value: target, renderer: renderer)
-+            try press(section, "Review branch switch", renderer: renderer)
-+            let (apply, consent) = try reviewedAction("Review local branch switch", action: "Switch to this local branch")
-+            try currentBranch(renamed)
-+            try batchApprove(consent, enabling: apply, renderer: renderer, input: .pointer)
-+            try reveal(apply, in: renderer)
-+            try checkOriginalOwners()
-+            apply.click()
-+            let confirmed = writer.staticTexts.matching(identifier: "Local branch switched")
-+            let check = writer.buttons.matching(identifier: "Check action")
-+            if !confirmed.firstMatch.waitForExistence(timeout: 5), check.count == 1, check.firstMatch.isEnabled {
-+                try press(writer, "Check action", renderer: renderer)
++        if mode != "rename" {
++            try stage("batch-git-switch-exact-output") {
++                if mode == "all" { try refresh() }
++                let section = try waitElement(named(changes, "Switch local branch"), in: changes)
++                try select(section, label: "Local branch", value: target, renderer: renderer)
++                try press(section, "Review branch switch", renderer: renderer)
++                let (apply, consent) = try reviewedAction("Review local branch switch", action: "Switch to this local branch")
++                try currentBranch(mode == "all" ? renamed : "main")
++                try batchApprove(consent, enabling: apply, renderer: renderer, input: .pointer)
++                try reveal(apply, in: renderer)
++                try checkOriginalOwners()
++                apply.click()
++                let confirmed = writer.staticTexts.matching(identifier: "Local branch switched")
++                let check = writer.buttons.matching(identifier: "Check action")
++                if !confirmed.firstMatch.waitForExistence(timeout: 5), check.count == 1, check.firstMatch.isEnabled {
++                    try press(writer, "Check action", renderer: renderer)
++                }
++                try freshExactHeading("Local branch switched", in: writer)
++                try currentBranch(target)
++                try require(try Data(contentsOf: version) == Data("VERSION_NAME=1.0.2\nBUILD_NUMBER=2\n".utf8)
++                            && Data(contentsOf: index) != initialIndex, "switch did not install the exact target and compatible index")
 +            }
-+            try freshExactHeading("Local branch switched", in: writer)
-+            try currentBranch(target)
-+            try require(try Data(contentsOf: version) == Data("VERSION_NAME=1.0.2\nBUILD_NUMBER=2\n".utf8)
-+                        && Data(contentsOf: index) != initialIndex, "switch did not install the exact target and compatible index")
 +        }
 +        try qualificationShellQuit(app, window)
 +    }

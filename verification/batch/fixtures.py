@@ -388,6 +388,19 @@ def git_write_fixture(work, env, result):
     initial_index = (project / ".git/index").read_bytes()
     expected_files = {**initial_files, version: expected_new}
     env["TEST_RUNNER_MRK_BATCH_GIT_WRITE_PROJECT"] = str(project)
+    mode = {"git-rename": "rename", "git-switch": "switch"}.get(result["case"], "all")
+    env["TEST_RUNNER_MRK_BATCH_GIT_WRITE_MODE"] = mode
+    end_refs = {b"refs/heads/mrk-switch-fixture": expected_tip}
+    if mode == "rename":
+        end_refs[b"refs/heads/mrk-renamed-fixture"] = initial_tip
+        end_head = b"refs/heads/mrk-renamed-fixture"
+        expected_files = initial_files
+    elif mode == "switch":
+        end_refs[b"refs/heads/main"] = initial_tip
+        end_head = b"refs/heads/mrk-switch-fixture"
+    else:
+        end_refs.update({b"refs/heads/mrk-created-fixture": initial_tip, b"refs/heads/mrk-renamed-fixture": initial_tip})
+        end_head = b"refs/heads/mrk-switch-fixture"
 
     def verify():
         observed_refs = dict(row.split(maxsplit=1) for row in read("for-each-ref",
@@ -399,10 +412,7 @@ def git_write_fixture(work, env, result):
             and {name: (project / name).read_bytes() for name in tracked} == initial_files
         )
         result["exactCurrentAndBranchReferences"] = (
-            read("symbolic-ref", "HEAD") == b"refs/heads/mrk-switch-fixture\n"
-            and observed_refs == {b"refs/heads/mrk-switch-fixture": expected_tip,
-                                  b"refs/heads/mrk-created-fixture": initial_tip,
-                                  b"refs/heads/mrk-renamed-fixture": initial_tip})
+            read("symbolic-ref", "HEAD").strip() == end_head and observed_refs == end_refs)
         result["exactTrackedBytesAndCleanIndex"] = (
             read("status", "--porcelain=v1") == b"" and read("diff", "--cached", "HEAD") == b""
             and tracked == read("ls-files", "-z").decode().rstrip("\x00").split("\x00")
