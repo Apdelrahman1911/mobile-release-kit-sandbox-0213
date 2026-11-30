@@ -16,8 +16,7 @@ from fixtures import (artifact_fixture, git_fixture, git_index_commit_fixture, g
 
 GROUPS = {
     "git-branches": [
-        ("git-rename", "testBatchedLocalGitWrites", ["G06"]),
-        ("git-switch", "testBatchedLocalGitWrites", ["G06"]),
+        ("git-recover", "testBatchedLocalGitWrites", ["G06"]),
     ],
     "workspace": [
         ("picker", "testQualificationPickerCancelThenOpen", ["W05"]),
@@ -73,8 +72,7 @@ FIXTURES = {
     "local-git": git_fixture,
     "git-init": git_init_fixture,
     "git-writes": git_write_fixture,
-    "git-rename": git_write_fixture,
-    "git-switch": git_write_fixture,
+    "git-recover": git_write_fixture,
     "git-index-commit": git_index_commit_fixture,
     "initialization-pins": initialization_fixture,
     "initialization": initialization_fixture,
@@ -83,7 +81,7 @@ FIXTURES = {
 }
 
 EXTENSION_CASES = {
-    "git-branches": {"git-rename", "git-switch"},
+    "git-branches": {"git-recover"},
     "workspace": {"listing-copy", "initialization"},
     "local-operations": {"cli-prepare", "cli-prepare-save", "git-writes", "git-index-commit"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},

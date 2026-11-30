@@ -2359,7 +2359,7 @@
                  try require(try iosCurrentArchiveIdentity(status) == pair, "iOS terminal status identity differs")
                  let text = try iosPublicText(status)
                  for required in ["iOS request finished", "Xcode version: known exit 0.", "iOS SDK selection: known exit 0.",
-@@ -9736,6 +10811,1307 @@
+@@ -9736,6 +10811,1326 @@
          print((candidateInputs ? "MRK_MACOS_ANDROID_CANDIDATE_INPUTS_UI=" : "MRK_MACOS_ANDROID_SIGNED_BUILD_UI=") + String(decoding: raw, as: UTF8.self))
      }
  
@@ -3392,7 +3392,7 @@
 +            throw Refusal.condition("original disposable Git write fixture unavailable")
 +        }
 +        let mode = ProcessInfo.processInfo.environment["MRK_BATCH_GIT_WRITE_MODE"] ?? "all"
-+        try require(["all", "rename", "switch"].contains(mode), "invalid branch test variant")
++        try require(["all", "rename", "switch", "recover"].contains(mode), "invalid branch test variant")
 +        let project = URL(fileURLWithPath: path, isDirectory: true)
 +        let target = "mrk-switch-fixture"
 +        let created = "mrk-created-fixture"
@@ -3478,7 +3478,7 @@
 +            try refresh()
 +            try press(writer, "Check local Git actions", renderer: renderer, timeout: 20)
 +        }
-+        if mode == "all" {
++        if mode == "all" || mode == "recover" {
 +            try stage("batch-git-create-cancel-and-apply") {
 +                let fields = changes.textFields.matching(NSPredicate(format: "placeholderValue == %@", "release-1.2"))
 +                let input = try waitElement(fields, in: changes, enabled: true)
@@ -3507,6 +3507,25 @@
 +                            && Data(contentsOf: index) == initialIndex && Data(contentsOf: version) == originalVersion,
 +                            "branch creation changed current ref, file or index")
 +            }
++        }
++        if mode == "recover" {
++            try stage("batch-git-refresh-on-original-project") {
++                let navigation = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
++                try press(navigation, "Overview", renderer: renderer, timeout: 20)
++                try qualificationProjectReadback(path, renderer: renderer)
++                try freshNavigate("GitHub", heading: "Connect GitHub", window: window, renderer: renderer)
++                try checkOriginalOwners()
++                try press(reader, "Check local Git access", renderer: renderer, timeout: 20)
++                try refresh()
++                try freshExactHeading(created, in: changes)
++                try currentBranch("main")
++                try require(try Data(contentsOf: ref(created)) == originalHead
++                            && Data(contentsOf: index) == initialIndex
++                            && Data(contentsOf: version) == originalVersion,
++                            "same-project refresh changed the approved original branch or working files")
++            }
++            try qualificationShellQuit(app, window)
++            return
 +        }
 +        if mode != "switch" {
 +            try stage("batch-git-rename-preserves-custody") {
