@@ -5,13 +5,14 @@ import json
 import os
 from pathlib import Path
 import stat
+import re
 import tempfile
 
 from fixtures import tree_inventory
 from macos_release_ui import need, until
 
 
-def exercise(ui, work, result, *, pick, select, native_pick, restart=None):
+def exercise(ui, work, result, *, pick, select, native_pick, restart=None, denied_permissions=False):
     spec = Path("desktop/native/macos-normal-ui/MRKNormalAppUITests/Fixtures/normal-persistence-v1.json")
     data = json.loads(spec.read_bytes())["files"]
     with tempfile.TemporaryDirectory(prefix="mrk-normal-project-", dir="/private/tmp") as directory:
@@ -127,6 +128,46 @@ def exercise(ui, work, result, *, pick, select, native_pick, restart=None):
         need(tree_inventory(vault) == after and tree_inventory(project) == before,
              "same-reopened-fresh-vault-ciphertext-not-preserved")
         result["sameFreshEncryptedRevisionReopenedWithoutAssignment"] = True
+        if denied_permissions:
+            ui.click("Lock vault…", category="button")
+            ui.click("Lock vault", category="button", region="Confirm private-input lock")
+            try:
+                ui.observe_label("Storage closed", contains=True, timeout=15)
+            except AssertionError:
+                ui.click("Check storage status", category="button")
+                ui.observe_label("Storage closed", contains=True, timeout=25)
+            records = [vault / name for name in new_members if re.fullmatch(r"record-[0-9a-f]{32}", name)]
+            need(len(records) == 1 and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                 and Path.home() == Path("/Users/runner"), "not-a-fresh-disposable-owned-vault")
+            record = records[0]
+            state = record.lstat()
+            need(stat.S_ISREG(state.st_mode) and stat.S_IMODE(state.st_mode) == 0o600 and state.st_uid == os.getuid(),
+                 "not-the-owned-original-synthetic-record")
+            try:
+                record.chmod(0)
+                ui.click("Open encrypted vault", category="button")
+                try:
+                    ui.observe_label("Unlock vault", role="button", timeout=8)
+                    ui.click("Unlock vault", category="button")
+                except AssertionError:
+                    pass
+                ui.observe_label("vault’s original files or authenticated data could not be validated", contains=True)
+                need(not ui.command("element.find", selector={"label": "Assess and assign…", "role": "button", "enabled": True})["nodes"],
+                     "inaccessible-record-unexpectedly-became-assignable")
+                result["inaccessibleSyntheticRecordRefusedWithoutFallback"] = True
+            finally:
+                record.chmod(0o600)
+                need(tree_inventory(vault) == after and tree_inventory(project) == before,
+                     "refused-open-replaced-or-mutated-synthetic-vault")
+            ui.click("Check storage status", category="button")
+            if not ui.command("element.find", selector={"label": "Unlock vault", "role": "button", "enabled": True})["nodes"]:
+                ui.click("Open encrypted vault", category="button")
+            ui.click("Unlock vault", category="button")
+            ui.observe_label("Encrypted vault · unlocked", contains=True)
+            ui.reveal(row, category="group")
+            need(tree_inventory(vault) == after and tree_inventory(project) == before,
+                 "original-synthetic-record-not-preserved-after-permissions-restored")
+            result["restoredPermissionsReopenedExactOriginalSyntheticRecord"] = True
         if restart:
             select_ready("Platform", "iOS")
             select_ready("Input purpose", "Build / signing only")

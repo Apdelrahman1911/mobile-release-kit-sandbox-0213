@@ -1,6 +1,7 @@
 """Check the original installed app's bounded iOS host diagnostics."""
 
 import plistlib
+from pathlib import Path
 import subprocess
 
 from fixtures import tree_inventory
@@ -12,7 +13,6 @@ def exercise(ui, work, result, *, pick, select):
     original = tree_inventory(project)
     selection = subprocess.run(["/usr/bin/xcode-select", "-p"], check=False, capture_output=True, text=True)
     if selection.returncode == 0:
-        from pathlib import Path
         version_file = Path(selection.stdout.strip()).parent / "version.plist"
         if version_file.is_file():
             info = plistlib.loads(version_file.read_bytes())
@@ -22,7 +22,7 @@ def exercise(ui, work, result, *, pick, select):
     ui.page("Build tools")
     select(ui, "Release platform", "iOS")
     select(ui, "Activity", "Build / archive")
-    ui.click("iOS: exact Xcode setup steps", contains=True)
+    ui.click("iOS: exact Xcode setup steps", category="disclosuretriangle")
     ui.observe_label("uses its prepared Xcode copy when present", contains=True)
     ui.observe_label("signed Prepare Xcode.pkg companion", contains=True)
     result["protectedXcodePrerequisitesReadInSignedApp"] = True
