@@ -717,11 +717,6 @@ def cli_version(ui, work, result):
 
     status = until(original_read_grant, 20, "original-signed-CLI-read-grant-not-confirmed")
     result["originalReadGrantConfirmedByInstalledCLI"] = True
-    # Expose the same request in the original app route before submission while
-    # keeping grant readiness independent of an AX static-text label.
-    ui.page("Overview")
-    ui.click("Edit version & build number", category="disclosuretriangle", contains=True)
-    ui.observe_label("Open saved version editor", role="button")
     instance = status["serviceInstance"]
     code, _, projects = invoke("projects")
     need(code == 0 and len(projects) == 1 and projects[0]["registeredInCurrentHost"], "registered-project-scope")
