@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [git-branches]
+        group: [github-readiness]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:

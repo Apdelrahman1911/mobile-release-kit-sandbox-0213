@@ -116,6 +116,37 @@ def menu(ui, label, choice):
     ui.click(choice, category="menuitem")
 
 
+
+def github_readiness(ui, work, result):
+    selected = work / "MRK Verification Android"
+    pick_project(ui, selected)
+    ui.page("GitHub")
+    ui.click("Connect", category="radiobutton", region="GitHub tasks")
+    target = "Apdelrahman1911/mobile-release-kit-sandbox-0213"
+    ui.edit("Your app’s GitHub repository", target, region="GitHub connection and observations")
+    result["exactRepositoryEntered"] = True
+    ui.click("Advanced: use a personal access token", contains=True)
+    status = ui.command("element.find", selector={"label": "Check connection status", "role": "button",
+           "enabled": True, "within": {"label": "GitHub connection and observations"}})
+    if len(status["nodes"]) == 1:
+        ui.click("Check connection status", category="button", region="GitHub connection and observations")
+        result["checkedOriginalConnectionStatus"] = True
+    expected = {
+        "ready": "Connect for read-only observations",
+        "unavailable": "Token connection unavailable",
+    }
+    for key, label in expected.items():
+        try:
+            ui.observe_label(label, role="button", timeout=5)
+        except AssertionError:
+            continue
+        result[key] = True
+    ui.snapshot("github-readiness")
+    ui.image("github-readiness")
+    result["passed"] = result.get("ready") is True
+    need(result["passed"], "native-token-form-not-available")
+
+
 def initialize(ui, work, source, result, finish):
     settings = {"TEST_RUNNER_MRK_NORMAL_UI_APPLICATION_SOURCE": source}
     verify = initialization_fixture(work, settings, result)
@@ -413,6 +444,8 @@ def main(work, action, mode):
         if mode == "git":
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
+        elif mode == "github-readiness":
+            record("github-readiness", lambda result: github_readiness(ui, work, result))
         elif mode == "git-branches":
             from git_mutations import branch_mutations
             record("git-branches", lambda result: branch_mutations(ui, work, result, pick_project, menu, "branches"))
@@ -448,7 +481,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"github-readiness": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
