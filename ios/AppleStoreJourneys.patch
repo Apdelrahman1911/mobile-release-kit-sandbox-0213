@@ -1,4 +1,3 @@
-diff --git a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift b/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
 --- a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
 +++ b/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests.swift
 @@ -109,11 +109,11 @@
@@ -51,10 +50,22 @@ diff --git a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests
          // XCTest's predicate waiter can report timeout even when the original
          // window has one matching sheet. Observe that sheet directly and
          // check the same deadline again after the original AX calls return.
-@@ -6484,6 +6484,407 @@
-         }
+@@ -5814,7 +5814,7 @@
      }
- 
+     @MainActor private func privateStatus(_ storage: XCUIElement, action: String,
+                                          phase: String = "idle", mutation: Bool = false) throws {
+-        let original = try waitElement(named(storage, "Original private-input operation"), in: storage,
++        let original = try waitElement(named(storage, "Private-input operation"), in: storage,
+                                        timeout: 48, failures: Self.privateInputFailures)
+         try privateValue(storage, original, label: "Private-input operation action", value: action, timeout: 48)
+         try privateValue(storage, original, label: "Private-input operation phase", value: phase, timeout: 48)
+@@ -6481,6 +6481,426 @@
+             let observation = renderer.staticTexts.matching(NSPredicate(format: "label == %@ OR title == %@ OR value == %@",
+                                                                           label, label, label))
+             if observation.count != 0 { print("MRK_RELEASE_CLI_ACCESS_STATE=\(kind)") }
++        }
++    }
++
 +    @MainActor func testTargetedSignedIOSBuildAndReimport() throws {
 +        continueAfterFailure = false
 +        executionTimeAllowance = 900
@@ -114,6 +125,7 @@ diff --git a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests
 +                try press(storage, "Select file…", renderer: renderer)
 +                try openFile(privateInputs.appendingPathComponent(file))
 +                print("MRK_NORMAL_PROJECT_STAGE=apple-file-selected;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
++                try press(storage, "Check storage status", renderer: renderer, timeout: 20)
 +                try privateStatus(storage, action: "choose-file", phase: "selected")
 +                print("MRK_NORMAL_PROJECT_STAGE=apple-file-admitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +                if file.hasSuffix(".p12") {
@@ -269,9 +281,11 @@ diff --git a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests
 +                        "the exact disposable project fixture is missing")
 +        }
 +        try stage("asc-saved-version") {
-+            try expand(renderer, prefix: "Saved version details", renderer: renderer)
-+            try press(renderer, "Read saved version again", renderer: renderer)
-+            _ = try waitStaticText(renderer, matching: .contains("Saved values read for these settings"))
++            if renderer.buttons.matching(identifier: "Read saved version again").count == 0 {
++                try expand(renderer, prefix: "Saved version details", renderer: renderer)
++            }
++            try press(renderer, "Read saved version again", renderer: renderer, timeout: 24)
++            _ = try waitStaticText(renderer, matching: .contains("Saved values read for these settings"), timeout: 28)
 +        }
 +        try stage("asc-private-keep-and-assign") {
 +            let navigation = try waitElement(named(renderer, "Workspace navigation"), in: renderer)
@@ -296,6 +310,7 @@ diff --git a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests
 +            try goToFolder(sheet, path: key)
 +            try nativeOpen(sheet)
 +            print("MRK_NORMAL_PROJECT_STAGE=apple-file-selected;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
++            try press(storage, "Check storage status", renderer: renderer, timeout: 20)
 +            try privateStatus(storage, action: "choose-file", phase: "selected")
 +            print("MRK_NORMAL_PROJECT_STAGE=apple-file-admitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            for (label, value) in [("App Store Connect key ID", keyId), ("App Store Connect issuer ID", issuerId)] {
@@ -336,8 +351,12 @@ diff --git a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests
 +            try require(((consent.value as? String) == "0" || (consent.value as? NSNumber)?.intValue == 0) && !start.isEnabled,
 +                        "the Apple read was available before fresh consent")
 +            try reveal(consent, in: renderer)
-+            consent.click()
-+            try press(review, "Check saved Bundle ID", renderer: renderer)
++            try checkOriginalOwners()
++            try require(consent.isHittable && consent.frame.width >= 12 && consent.frame.height >= 12,
++                        "the visible Apple consent checkbox was unavailable")
++            consent.coordinate(withNormalizedOffset: CGVector(dx: min(8 / consent.frame.width, 0.5),
++                                                                dy: min(8 / consent.frame.height, 0.5))).click()
++            try press(review, "Check saved Bundle ID", renderer: renderer, timeout: 22)
 +            _ = try waitElement(review.staticTexts.matching(identifier: "Matching Bundle ID returned"), in: review,
 +                                timeout: 120, failures: ["Apple did not permit this read", "Bundle ID was not checked",
 +                                                         "No matching Bundle ID returned for this key"])
@@ -411,11 +430,22 @@ diff --git a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests
 +                format: "label == %@ OR title == %@ OR identifier == %@ OR placeholderValue == %@",
 +                "Your app’s GitHub repository", "Your app’s GitHub repository", "Your app’s GitHub repository", "OWNER/REPO"))
 +            let repositoryField = try waitElement(fields, in: panel, enabled: true, timeout: 24)
-+            try replace(repositoryField, with: repository, renderer: renderer)
-+            try require(repositoryField.value as? String == repository, "sandbox repository did not read back")
++            try reveal(repositoryField, in: renderer)
++            try checkOriginalOwners()
++            repositoryField.click()
++            repositoryField.typeKey("a", modifierFlags: .command)
++            repositoryField.typeText(repository)
++            repositoryField.typeKey(XCUIKeyboardKey.tab.rawValue, modifierFlags: [])
++            let recorded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", repository),
++                                                     object: repositoryField)
++            try require(XCTWaiter.wait(for: [recorded], timeout: try remaining(12)) == .completed,
++                        "sandbox repository did not read back")
 +            print("MRK_NORMAL_PROJECT_STAGE=github-repository-readback;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
-+            try press(panel, "Check connection status", renderer: renderer, timeout: 16)
 +            try expand(panel, prefix: "Advanced: use a personal access token", renderer: renderer)
++            let status = panel.buttons.matching(identifier: "Check connection status")
++            if status.count == 1 && status.firstMatch.isEnabled {
++                try press(panel, "Check connection status", renderer: renderer, timeout: 16)
++            }
 +            print("MRK_NORMAL_PROJECT_STAGE=github-token-disclosure-open;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            let submit = try waitElement(panel.buttons.matching(identifier: "Connect for read-only observations"),
 +                                         in: panel, enabled: true, timeout: 32,
@@ -428,9 +458,9 @@ diff --git a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests
 +            print("MRK_NORMAL_PROJECT_STAGE=github-private-field-ready;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            tokenField.click()
 +            tokenField.typeText(token)
-+            try reveal(submit, in: renderer)
++            try require(submit.exists && submit.isEnabled, "the original GitHub read-only form was no longer current")
 +            try checkOriginalOwners()
-+            submit.click()
++            tokenField.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
 +            print("MRK_NORMAL_PROJECT_STAGE=github-read-only-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            let connection = contains("Connected for read-only checks")
 +            try require(connection.firstMatch.waitForExistence(timeout: try remaining(60)),
@@ -453,13 +483,10 @@ diff --git a/desktop/native/macos-normal-ui/MRKNormalAppUITests/NormalAppUITests
 +            try click(sheet.buttons.matching(identifier: "Quit"), "the original Quit was unavailable")
 +            try completeNormalQuit(app)
 +            try acceptFinalScenario()
-+        }
-+    }
-+
-     @MainActor func testCurrentGuidedWorkspaceAndCli() throws {
-         projectRequireDiagnosticMethod = .guidedWorkspace
-         defer { projectRequireDiagnosticMethod = nil }
-@@ -8809,7 +9210,7 @@
+         }
+     }
+ 
+@@ -8809,7 +9229,7 @@
          defer { packagedRequireDiagnosticActive = false }
          continueAfterFailure = false
          executionTimeAllowance = 900
