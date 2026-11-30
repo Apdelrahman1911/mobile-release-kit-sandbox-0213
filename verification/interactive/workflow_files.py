@@ -30,6 +30,9 @@ def exercise(ui, work, result, *, pick):
         ui.edit("Toolkit repository", "Example/mobile-release-kit")
         ui.edit("Full toolkit commit", "a" * 40)
         ui.click("Preview without saving (optional)", category="button")
+        preview = "Optional preview: proposed files and checklist · available"
+        ui.observe_label(preview, role="disclosuretriangle")
+        ui.click(preview, category="disclosuretriangle")
         ui.observe_label("Four read-only workflow previews", contains=True)
         for name in expected:
             ui.observe_label(name, contains=True)
@@ -43,7 +46,7 @@ def exercise(ui, work, result, *, pick):
             try:
                 return ui.observe_label(title, role="button", timeout=18)
             except AssertionError:
-                ui.click("Check native status", category="button", region="Local GitHub workflow files")
+                ui.click("Check workflow status", category="button", region="Local GitHub workflow files")
                 return ui.observe_label(title, role="button", timeout=25)
         reveal_review(review)
         ui.click(review, category="button")
