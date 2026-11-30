@@ -6,7 +6,7 @@ on:
       lane:
         description: Exact lifecycle group
         type: choice
-        options: [full, maintenance]
+        options: [full, maintenance, prepare-only]
         default: full
 
 permissions:
@@ -37,7 +37,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        mode: ${{ fromJSON(inputs.lane == 'maintenance' && '["post-reinstall-prepare","archived-upgrade"]' || '["fresh","update","uninstaller","delete-data","post-reinstall-prepare","archived-upgrade","performance-long"]') }}
+        mode: ${{ fromJSON(inputs.lane == 'maintenance' && '["post-reinstall-prepare","archived-upgrade"]' || inputs.lane == 'prepare-only' && '["prepare-quit"]' || '["fresh","update","uninstaller","delete-data","post-reinstall-prepare","archived-upgrade","performance-long"]') }}
     steps:
       - name: Admit a clean disposable Apple Silicon console
         env:
