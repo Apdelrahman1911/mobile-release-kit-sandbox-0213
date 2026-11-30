@@ -224,7 +224,25 @@ def android_helper(ui, work, result):
     ui.click("Read service action status", category="button")
     check = "Check installed service"
     region = "Android system service setup"
-    _, control = ui.reveal(check, category="button", region=region, enabled=True, actionable=True)
+    try:
+        _, control = ui.reveal(check, category="button", region=region, enabled=True, actionable=True)
+    except Exception as error:
+        if getattr(error, "status", None) != 404 or ui.ownership_conflict:
+            raise
+        selector = {"label": check, "role": "button", "enabled": True, "within": {"label": region}}
+        for _ in range(18):
+            _, control = ui.original_node(check, ui.command("element.find", selector=selector))
+            if control["visible"] and control.get("bounds"):
+                break
+            window = ui.command("tree.snapshot", format="full", limit=4)["nodes"][0]
+            need(window["id"] == f"mac:{ui.payload_pid()}:0" and window["role"] == "window"
+                 and control.get("raw_bounds") and window.get("bounds"), "original-service-scroll-owner-not-proven")
+            box = window["bounds"]
+            x, y = box["x"] + box["width"] * 2 // 3, box["y"] + box["height"] // 2
+            ui.command("pointer.scroll", x=x, y=y, dy=6 if control["raw_bounds"]["y"] > y else -6)
+        else:
+            raise AssertionError("original-service-control-remained-offscreen")
+        result["physicalScrollRecoveredOriginalHelperControl"] = True
     frame = control.get("bounds")
     need(frame is not None and control["window_id"] == f"mac:{ui.payload_pid()}:0",
          "original-android-service-button-owner-not-proven")
