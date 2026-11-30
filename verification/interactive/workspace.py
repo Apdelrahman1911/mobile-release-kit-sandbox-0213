@@ -742,6 +742,49 @@ def main(work, action, mode):
                                                  inventory=tree_inventory))
         elif mode == "cli-version-diagnosis":
             record(mode, lambda result: cli_version(ui, work, result))
+        elif mode == "renderer-restart":
+            from workspace_recovery import renderer_interruption
+            project = (work / "MRK Verification Android").resolve(strict=True)
+            def restart_after_loss(result):
+                nonlocal connection, client
+                previous_pid = ui.payload_pid()
+                ui.keys("command", "q")
+                try:
+                    ui.node("Quit and discard unsaved drafts?", category="statictext", contains=True)
+                    ui.click("Quit", category="button")
+                except Exception:
+                    if ui.ownership_conflict:
+                        raise
+                until(lambda: macos_release_ui.call("/usr/bin/pgrep", "-f", macos_release_ui.PAYLOAD_PATTERN,
+                      check=False).returncode == 1, 20, "original-crash-window-did-not-honor-normal-quit")
+                result["ordinaryQuitAfterRendererLoss"] = True
+                macos_release_ui.call("/usr/bin/open", "-a", str(APP))
+                new_pid = until(lambda: ui.reopened_payload_pid(previous_pid), 18, "replacement-original-payload-unavailable")
+                previous = {str(path) for path in Path(os.environ["RUNNER_TEMP"]).glob("ui-session-*/connection.json")}
+                token = secrets.token_hex(32)
+                (work / "reopen-token").write_text(token + "\n")
+                request = work / "reopen-request.next"
+                request.write_text(hashlib.sha256(token.encode()).hexdigest() + "\n")
+                request.replace(work / "reopen-token-digest")
+                client.close()
+                (connection.parent / "stop").touch()
+                connection, client = open_session(work, action, previous=previous, token_name="reopen-token")
+                ui.client = client
+                need(ui.payload_pid() == new_pid, "original-crash-restart-pid-differed")
+                result["freshProcessBoundToExactSignedApp"] = True
+                ui.project_name = None
+                ui.click("Overview", category="button", region="Workspace navigation")
+                has_project = ui.command("element.find", selector={"label": project.name, "role": "heading"})["nodes"]
+                if not has_project:
+                    pick_project(ui, project)
+                ui.project_name = project.name
+                (work / "reopen-token").unlink(missing_ok=True)
+
+            def verify_renderer(result):
+                pick_project(ui, project)
+                renderer_interruption(ui, project, result, need=need, until=until,
+                                      inventory=tree_inventory, restart=restart_after_loss)
+            record(mode, verify_renderer)
         elif mode == "workspace-recovery":
             from workspace_recovery import active_workspace, renderer_interruption
             project = (work / "MRK Verification Android").resolve(strict=True)
@@ -858,7 +901,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "android-helper": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "workspace-recovery": 2, "cli-version-diagnosis": 1, "apfs-recovery": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-index-race": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "android-helper": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "workspace-recovery": 2, "renderer-restart": 1, "cli-version-diagnosis": 1, "apfs-recovery": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-index-race": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 

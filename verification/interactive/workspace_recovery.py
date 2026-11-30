@@ -41,7 +41,7 @@ def active_workspace(ui, project, result, *, need, pick, inventory):
                   sameOriginalProcess=True, exactProjectUnchanged=True, resourceSamples=metrics, passed=True)
 
 
-def renderer_interruption(ui, project, result, *, need, until, inventory):
+def renderer_interruption(ui, project, result, *, need, until, inventory, restart=None):
     baseline = inventory(project)
     ui.page("Overview")
     ui.click("Edit version & build number", category="disclosuretriangle", contains=True)
@@ -88,11 +88,26 @@ def renderer_interruption(ui, project, result, *, need, until, inventory):
     result["originalWebContentTerminated"] = True
     need(inventory(project) == baseline, "webcontent-interruption-changed-unapproved-project")
     result["exactProjectPreservedAtInterruption"] = True
-    result["passed"] = bool(until(lambda: ui.command("tree.snapshot", format="compact", limit=30)["nodes"], 22,
-                                  "original-workspace-did-not-recover-visibility"))
+    def webview_ready():
+        try:
+            nodes = ui.command("tree.snapshot", format="compact", limit=55)["nodes"]
+            return any(row["role"] == "webarea" for row in nodes)
+        except Exception:
+            if ui.ownership_conflict:
+                raise
+            return False
+    try:
+        until(webview_ready, 22, "original-workspace-did-not-recover-visibility")
+        result["webViewRecoveredInOriginalProcess"] = True
+    except AssertionError:
+        if restart is None:
+            raise
+        restart(result)
+        until(webview_ready, 22, "original-relaunched-workspace-did-not-render")
     ui.page("Overview")
     anchors = ui.command("tree.snapshot", format="full", limit=450)["nodes"]
     need(not any("Save the new version?" in ((row.get("name") or "") + (row.get("text") or ""))
                  for row in anchors), "expired-review-still-displayed")
     need(inventory(project) == baseline, "recovery-changed-unapproved-project")
     result["originalReviewAuthorityClearedAtRecoveredWorkspace"] = True
+    result["passed"] = True
