@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        group: [initialization-concurrent-change]
+        group: [ios-archive-local]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:
