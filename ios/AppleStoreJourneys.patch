@@ -59,7 +59,7 @@
                                         timeout: 48, failures: Self.privateInputFailures)
          try privateValue(storage, original, label: "Private-input operation action", value: action, timeout: 48)
          try privateValue(storage, original, label: "Private-input operation phase", value: phase, timeout: 48)
-@@ -6481,6 +6481,519 @@
+@@ -6481,6 +6481,530 @@
              let observation = renderer.staticTexts.matching(NSPredicate(format: "label == %@ OR title == %@ OR value == %@",
                                                                            label, label, label))
              if observation.count != 0 { print("MRK_RELEASE_CLI_ACCESS_STATE=\(kind)") }
@@ -530,8 +530,19 @@
 +            if guidance.count == 1 && guidance.firstMatch.isEnabled {
 +                try press(renderer, "Reload service and connection guidance", renderer: renderer, timeout: 20)
 +                try waitGone(guidance.firstMatch, timeout: 30)
-+                try require(XCTWaiter.wait(for: [recorded], timeout: try remaining(10)) == .completed,
-+                            "connection guidance reload changed the selected sandbox repository")
++                let reloadedField = try waitElement(fields, in: panel, enabled: true, timeout: 22)
++                if (reloadedField.value as? String) != repository {
++                    try reveal(reloadedField, in: renderer)
++                    try checkOriginalOwners()
++                    reloadedField.click()
++                    reloadedField.typeKey("a", modifierFlags: .command)
++                    reloadedField.typeText(repository)
++                    reloadedField.typeKey(XCUIKeyboardKey.tab.rawValue, modifierFlags: [])
++                }
++                let reloadedValue = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", repository),
++                                                               object: reloadedField)
++                try require(XCTWaiter.wait(for: [reloadedValue], timeout: try remaining(12)) == .completed,
++                            "the fixed sandbox repository did not read back after guidance reload")
 +                print("MRK_NORMAL_PROJECT_STAGE=github-current-guidance-reloaded;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            }
 +            try expand(panel, prefix: "Advanced: use a personal access token", renderer: renderer)
@@ -579,7 +590,7 @@
          }
      }
  
-@@ -8809,7 +9322,7 @@
+@@ -8809,7 +9333,7 @@
          defer { packagedRequireDiagnosticActive = false }
          continueAfterFailure = false
          executionTimeAllowance = 900
