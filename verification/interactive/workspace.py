@@ -119,6 +119,47 @@ def menu(ui, label, choice):
 
 
 
+
+def android_helper(ui, work, result):
+    project = (work / "MRK Verification Android").resolve(strict=True)
+    baseline = tree_inventory(project)
+    pick_project(ui, project)
+    ui.page("Build tools")
+    service = "Android system service setup"
+    request = "Request system-service registration"
+    ui.click("Check installed service", category="button", region=service)
+    ui.observe_label("Not registered with macOS. Read-only service observation returned.", contains=True)
+    result["absentHelperConfirmed"] = True
+    need(not ui.observe_label(request, role="button")["enabled"], "service-registration-enabled-before-consent")
+    result["registrationRequiredSeparateConsent"] = True
+    ui.check_review_box("I authorize one registration request for the fixed Android helper", contains=True)
+    ui.click(request, category="button", region=service)
+    result["oneRegistrationRequestSubmitted"] = True
+    try:
+        ui.observe_label("Registration request returned", contains=True, timeout=16)
+    except AssertionError:
+        ui.observe_label("Approval required in System Settings", contains=True, timeout=12)
+        result["requiresOwnerApprovalInSystemSettings"] = True
+        need(tree_inventory(project) == baseline, "service-request-changed-project-bytes")
+        result["exactProjectUnchanged"] = True
+        return
+    ui.click("Check installed service", category="button", region=service)
+    ui.observe_label("Enabled in macOS. Read-only service observation returned.", contains=True, timeout=22)
+    result["enabledHelperConfirmed"] = True
+    ui.click("About this installation", category="disclosuretriangle", contains=True)
+    ui.click("Refresh preparation status", category="button")
+    ui.check_review_box("I want to stop the installed Android helper and prepare this application to quit.", contains=True)
+    ui.click("Prepare and quit", category="button")
+    ui.observe_label("Quit and discard unsaved drafts?", contains=True, timeout=45)
+    result["registeredHelperPreparedQuit"] = True
+    ui.click("Quit", category="button")
+    until(lambda: subprocess.run(["/usr/bin/pgrep", "-f", macos_release_ui.PAYLOAD_PATTERN],
+              capture_output=True, check=False, timeout=4).returncode == 1, 16, "original-helper-preparation-app-still-running")
+    result["originalAppExited"] = True
+    need(tree_inventory(project) == baseline, "service-preparation-changed-project-bytes")
+    result["exactProjectUnchanged"] = True
+    result["passed"] = True
+
 def android_history(ui, work, result):
     project = (work / "MRK Verification Android").resolve(strict=True)
     config = project / "release/mobile-release.json"
@@ -589,6 +630,8 @@ def main(work, action, mode):
         if mode == "git":
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
+        elif mode == "android-helper":
+            record(mode, lambda result: android_helper(ui, work, result))
         elif mode == "android-history":
             record("android-history", lambda result: android_history(ui, work, result))
         elif mode in {"git-rename", "git-switch"}:
@@ -638,7 +681,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "artifact-bytes": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "android-helper": 1, "artifact-bytes": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
