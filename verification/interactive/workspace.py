@@ -288,6 +288,23 @@ def android_helper(ui, work, result):
         if original == "macOS requires your approval":
             result["requiresOwnerApprovalInSystemSettings"] = True
             return
+        if original == "System request failed":
+            # Restrict logging to the fixed helper. Persist categories only.
+            predicate = '(process == "backgroundtaskmanagementd" OR process == "launchd" OR subsystem == "com.apple.ServiceManagement") AND eventMessage CONTAINS "dev.mobile-release-kit.desktop.android-register"'
+            try:
+                logs = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--last", "4m", "--predicate", predicate],
+                                      capture_output=True, text=True, timeout=20)
+                phrases = ("job not found", "job plist not found", "service not found", "invalid plist",
+                           "bundle not found", "no such file", "permission denied", "not permitted", "already registered",
+                           "not authorized", "rejected", "failed", "registered")
+                lines = [line.casefold() for line in logs.stdout.splitlines()
+                         if "dev.mobile-release-kit.desktop.android-register" in line and not line.startswith("Filtering")]
+                result["scopedAppleServiceDiagnostics"] = {
+                    "exitCode": logs.returncode, "matchingLines": len(lines),
+                    "categories": [phrase for phrase in phrases if any(phrase in line for line in lines)],
+                }
+            except subprocess.TimeoutExpired:
+                result["scopedAppleServiceDiagnostics"] = {"timedOut": True}
         need(original in outcomes[:2], "original-registration-did-not-return-enabled")
         ui.click(check, category="button", region=region)
         until(lambda: observed_service() == "Enabled in macOS", 24,
@@ -715,7 +732,23 @@ def cli_version(ui, work, result):
             return status
         return None
 
+    service_dir = Path.home() / "Library/Application Support/dev.mobile-release-kit.desktop/service-v1"
+
+    def endpoint_identity():
+        found = {}
+        for name in ("s", "agent.connection"):
+            path = service_dir / name
+            try:
+                entry = path.lstat()
+            except FileNotFoundError:
+                continue
+            found[name] = (entry.st_dev, entry.st_ino, entry.st_uid, entry.st_mode)
+        return found
+
     status = until(original_read_grant, 20, "original-signed-CLI-read-grant-not-confirmed")
+    old_endpoint = endpoint_identity()
+    old_pid = ui.payload_pid()
+    result["originalReadEndpointFilesObserved"] = sorted(old_endpoint)
     result["originalReadGrantConfirmedByInstalledCLI"] = True
     # Opening preparation from Settings intentionally cancels before ownership.
     # The qualified Dashboard does not require its optional editing disclosure.
@@ -751,6 +784,27 @@ def cli_version(ui, work, result):
                 "retainedRequestDiscoveryAllowed": receipt_code == 0 and isinstance(retained, dict),
                 "versionFileUnchanged": version_path.read_bytes() == original,
             }
+            new_endpoint = endpoint_identity()
+            result["serviceEndpointAfterDenial"] = {
+                "sameDesktopPID": ui.payload_pid() == old_pid,
+                "present": sorted(new_endpoint),
+                "sameSocketInode": "s" in old_endpoint and new_endpoint.get("s") == old_endpoint["s"],
+                "sameDescriptorInode": "agent.connection" in old_endpoint
+                                       and new_endpoint.get("agent.connection") == old_endpoint["agent.connection"],
+            }
+            try:
+                ui.page("Project settings")
+                if not ui.command("element.find", selector={"label": "Check access", "role": "button"})["nodes"]:
+                    ui.click("Advanced · CLI / AI access", category="disclosuretriangle", contains=True)
+                ui.click("Check access", category="button")
+                phrases = ("Access is not confirmed", "Off at last check", "allowed at last check", "Check access")
+                def settings_access():
+                    nodes = ui.command("tree.snapshot", format="full", limit=450)["nodes"]
+                    text = "\n".join(node.get("name") or node.get("text") or "" for node in nodes)
+                    return [label for label in phrases[:3] if label in text] or None
+                result["desktopReadStatusAfterDenial"] = until(settings_access, 10, "original-read-panel-status-not-observed")
+            except Exception as error:
+                result["desktopReadStatusAfterDenialUnavailable"] = type(error).__name__
             need(False, "original-version-preparation-status-refused")
         need(isinstance(current, dict) and current["origin"] == scope, "original-version-observation-mismatch")
         phase = current["phase"]
