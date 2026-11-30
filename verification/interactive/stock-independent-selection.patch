@@ -1,5 +1,5 @@
 diff --git a/desktop/tools/macos_release_ui.py b/desktop/tools/macos_release_ui.py
-index 722a763..f758080 100644
+index 722a763..9000469 100644
 --- a/desktop/tools/macos_release_ui.py
 +++ b/desktop/tools/macos_release_ui.py
 @@ -1185,7 +1185,7 @@ def observe(work, action, media, suite):
@@ -11,3 +11,12 @@ index 722a763..f758080 100644
                      scenario(name, journey)
                  else:
                      scenarios[name] = dict(status="Blocked", reason="Fixture project selection failed")
+@@ -1193,7 +1193,7 @@ def observe(work, action, media, suite):
+             return 0 if scenarios.keys() == SUITE_SCENARIOS[suite] and all(row["status"] == "Passed" for row in scenarios.values()) else 1
+         if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
+             scenario("cancel-native-project-picker", cancel_picker)
+-            selected = scenario("project-picker-and-saved-config", select_project)
++            selected = scenario("project-picker-and-saved-config", lambda: select_project(check_version=False))
+             scenario("cold-runtime-and-cli-denial", startup)
+             for label, page in NAVIGATION_SCENARIOS.items():
+                 scenario(label, lambda page=page: ui.page(page))

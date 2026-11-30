@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess
 
-from fixtures import git_write_fixture
+from fixtures import git_index_commit_fixture, git_write_fixture
 from macos_release_ui import need, until
 
 
@@ -13,6 +13,77 @@ def create_branch_field(ui, selector):
     fields = ui.command("element.find", selector=selector)
     fields["nodes"] = [node for node in fields["nodes"] if node["id"] not in excluded]
     return ui.original_node("create-branch-field", fields)
+
+
+def local_commit(ui, work, result, choose_project):
+    variables = {}
+    verify = git_index_commit_fixture(work, variables, result)
+    project = Path(variables["TEST_RUNNER_MRK_BATCH_GIT_INDEX_PROJECT"])
+    relative = "public/version.properties"
+    command = ["/usr/bin/git", "--no-optional-locks", "-C", str(project)]
+
+    def read(*args):
+        return subprocess.check_output([*command, *args], timeout=12)
+
+    path = project / relative
+    index = project / ".git/index"
+    original = path.read_bytes()
+    before = read("rev-parse", "HEAD")
+    original_refs = read("for-each-ref", "refs/heads")
+    action = "Create this local commit"
+    changes = "Local Git changes"
+    writer = "Local Git action status"
+    try:
+        # Prepare only a disposable test input. The actual commit goes through
+        # the ordinary signed app's review and separate consent.
+        read("add", "--", relative)
+        staged_bytes = index.read_bytes()
+        need(read("show", ":" + relative) == original, "local-commit-fixture-index")
+        choose_project(ui, project)
+        ui.page("GitHub")
+        ui.click("Connect", category="radiobutton", region="GitHub tasks")
+        ui.click("Check local Git access", category="button")
+        ui.observe_label("Local Git reader available", role="heading")
+        ui.click("Refresh changes", category="button", region=changes)
+        ui.observe_label("Local Git read finished", role="heading")
+        ui.click("Check local Git actions", category="button", region=changes)
+
+        if not ui.command("element.find", selector={"label": "Commit message", "role": "textarea"})["nodes"]:
+            ui.click("Create a local commit", category="disclosuretriangle", contains=True, region=changes)
+        ui.click("Commit message", category="textarea", region=changes)
+        ui.keys("command", "a")
+        ui.command("text.insert", text="Disposable verified commit")
+        ui.edit("Author name", "Release Fixture", region=changes)
+        ui.edit("Author email", "fixture@example.invalid", region=changes)
+
+        def review():
+            ui.click("Review complete commit", category="button", region=changes)
+            try:
+                ready = ui.observe_label(action, role="button", timeout=15)
+            except AssertionError:
+                ui.click("Check action", category="button", region=writer)
+                ready = ui.observe_label(action, role="button", timeout=30)
+            need(not ready["enabled"], "local-commit-enabled-without-consent")
+
+        review()
+        ui.click("Close review, keep draft", category="button", region=writer)
+        need(read("rev-parse", "HEAD") == before and read("for-each-ref", "refs/heads") == original_refs
+             and index.read_bytes() == staged_bytes and path.read_bytes() == original,
+             "denied-local-commit-changed-original")
+        result["cancelPreservedOriginal"] = True
+        review()
+        ui.check_review_box("I reviewed all listed files", contains=True)
+        ui.click(action, category="button")
+        try:
+            ui.observe_label("Local commit created", role="heading", timeout=18)
+        except AssertionError:
+            ui.click("Check action", category="button", region=writer)
+            ui.observe_label("Local commit created", role="heading", timeout=25)
+        result["passed"] = True
+    finally:
+        result["originalCheckoutPreserved"] = read("symbolic-ref", "HEAD") == b"refs/heads/main\n"
+        result["workingBytesPreserved"] = path.read_bytes() == original
+        verify()
 
 
 def branch_mutations(ui, work, result, choose_project, menu, lane="all"):

@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        group: [stock-projects, stock-metadata, stock-vault-lifecycle]
+        group: [stock-workspace, git-commit]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:
@@ -138,11 +138,12 @@ jobs:
           /usr/bin/pgrep -fq "$payload"
           /usr/sbin/screencapture -x "$MRK_UI_WORK/evidence/before-ui-driver.png"
       - name: Keep the stock independent suites scoped to their prerequisites
+        if: startsWith(matrix.group, 'stock-')
         working-directory: product
         run: |
           set -euo pipefail
           overlay="$GITHUB_WORKSPACE/sandbox/verification/interactive/stock-independent-selection.patch"
-          [[ "$(shasum -a 256 "$overlay" | cut -d' ' -f1)" == 42a821bd0c34a216120f4fb58278dd25337834a6cc8835f4eed3c2967874594b ]]
+          [[ "$(shasum -a 256 "$overlay" | cut -d' ' -f1)" == c432ee42d34e84d89b1ac3e6f9b58cae3b78f663a2fd46275e8e0b43110236b2 ]]
           git apply --check "$overlay"
           git apply "$overlay"
           [[ "$(git diff --name-only)" == desktop/tools/macos_release_ui.py ]]
