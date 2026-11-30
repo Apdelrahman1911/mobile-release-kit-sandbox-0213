@@ -209,6 +209,9 @@ def exercise(ui, work, result, *, pick, select, native_pick, restart=None, denie
             ui.observe_label("Assign this record to the submitted context?", contains=True)
             need(tree_inventory(vault) == after and tree_inventory(project) == before,
                  "reassessing-reopened-profile-changed-original-files")
-            ui.click("Discard review", category="button", region="Original private input review")
+            ui.click("Discard review", category="button", region="Explicit private-input review")
+            ui.reveal("Not assigned to the current draft", contains=True, region=row)
+            need(tree_inventory(vault) == after and tree_inventory(project) == before,
+                 "discarded-reassessment-changed-original-profile")
             result["reopenedOriginalProfileReassessedWithoutAssignment"] = True
         result["passed"] = True

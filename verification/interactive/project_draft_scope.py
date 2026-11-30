@@ -50,12 +50,12 @@ def exercise(ui, work, result, *, pick, select, restart):
         ui.page("Overview")
 
     pick(ui, original)
+    need(store_title(load=True) == original_title, "first-project-saved-title-differs")
+    draft("Independent first draft")
     access()
     ui.click("Allow selected project for 1 hour", category="button")
     ui.observe_label("1 project was allowed at last check", contains=True)
     initial = permitted()
-    need(store_title(load=True) == original_title, "first-project-saved-title-differs")
-    draft("Independent first draft")
     pick(ui, other)
     need(permitted() == initial and store_title(load=True) == "Second fixture title",
          "project-selection-transferred-grant-or-draft")
