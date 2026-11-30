@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "batch"))
 sys.path[:0] = [str(Path.cwd() / "src"), str(Path.cwd() / "desktop/tools")]
-from fixtures import initialization_fixture, listing_fixture, tree_inventory
+from fixtures import artifact_fixture, initialization_fixture, listing_fixture, tree_inventory
 import macos_release_ui
 from macos_release_ui import APP, PAGE_HEADINGS, UI, need, open_session, until
 
@@ -178,6 +178,52 @@ def android_history(ui, work, result):
     ui.image("android-original-history")
     result["passed"] = True
 
+
+
+def artifact_bytes(ui, work, result, finish):
+    variables = {}
+    verify = artifact_fixture(work, variables, result)
+    finish.append((result, verify))
+    project = Path(variables["TEST_RUNNER_MRK_CURRENT_ARTIFACT_PROJECT"])
+    files = project.parent / "artifact-sources"
+    pick_project(ui, project)
+    ui.page("Build files")
+    inspector = "Inspect selected artifact bytes"
+    review = "Confirm selected artifact inspection"
+
+    for name, expected in (("fixture-signed.aab", "Passed this check"),
+                           ("fixture-truncated.aab", "Failed this check")):
+        selected = files / name
+        original = selected.read_bytes()
+        digest = hashlib.sha256(original).hexdigest()
+        ui.click("Choose AAB", category="button", region=inspector)
+        choose_native_path(ui, "Choose an Android App Bundle to inspect", selected)
+        ui.observe_label(name, contains=True)
+        ui.click("Review artifact inspection", category="button", region=inspector)
+        action = ui.observe_label("Inspect selected bytes", role="button")
+        need(not action["enabled"], "artifact-inspection-does-not-require-consent")
+        ui.check_review_box("I understand this inspects only the selected bytes", contains=True)
+        ui.click("Inspect selected bytes", category="button", region=review)
+        try:
+            ui.observe_label("Recorded artifact checks", timeout=18)
+        except AssertionError:
+            ui.click("Check artifact status", category="button", region=inspector)
+            ui.observe_label("Recorded artifact checks", timeout=24)
+        ui.observe_label(digest, contains=True)
+        caption = ui.observe_label("Package or archive structure")
+        snapshot = ui.command("tree.snapshot", format="full", limit=450)
+        rows = {node["id"]: node for node in snapshot["nodes"]}
+        row = rows.get(caption["parent_id"])
+        if row and row["role"] != "row":
+            row = rows.get(row.get("parent_id"))
+        need(row is not None and row["role"] == "row", "artifact-structure-result-not-scoped")
+        need(any(node["id"].startswith(row["id"] + ".") and
+                 expected in ((node.get("name") or ""), (node.get("text") or ""))
+                 for node in rows.values()), "artifact-original-structure-result-mismatch")
+        need(selected.read_bytes() == original, "inspection-changed-original-bytes")
+        result[name] = {"structure": expected, "sha256": digest, "immutable": True}
+        ui.click("Discard selection and review", category="button", region=inspector)
+    result["passed"] = True
 
 def github_readiness(ui, work, result):
     selected = work / "MRK Verification Android"
@@ -511,6 +557,8 @@ def main(work, action, mode):
         elif mode in {"git-rename", "git-switch"}:
             from git_mutations import branch_mutations
             record(mode, lambda result: branch_mutations(ui, work, result, pick_project, menu, mode))
+        elif mode == "artifact-bytes":
+            record(mode, lambda result: artifact_bytes(ui, work, result, finish))
         elif mode == "github-readiness":
             record("github-readiness", lambda result: github_readiness(ui, work, result))
         elif mode == "git-commit":
@@ -551,7 +599,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "github-readiness": 1, "git-commit": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "artifact-bytes": 1, "github-readiness": 1, "git-commit": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
