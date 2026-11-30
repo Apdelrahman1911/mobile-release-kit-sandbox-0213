@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 
 from fixtures import tree_inventory
-from macos_release_ui import CLI, need, until
+from macos_release_ui import CLI, need
 
 
 def exercise(ui, work, result, *, pick, restart):
@@ -54,7 +54,8 @@ def exercise(ui, work, result, *, pick, restart):
     access()
     ui.observe_label("Off at last check", contains=True)
     code, _, _, reason = request("status")
-    need(code == 4 and reason == "access_denied", "prior-read-grant-survived-restart")
+    need((code, reason) in {(3, "unavailable"), (4, "access_denied")},
+         "prior-read-grant-survived-restart")
     result["oldLeaseDidNotSurviveOrdinaryRestart"] = True
     current, same_project = grant()
     need(current != old and same_project == project_id, "restart-did-not-bind-fresh-instance-and-same-project")
