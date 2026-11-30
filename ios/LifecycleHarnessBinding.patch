@@ -1,0 +1,16 @@
+diff --git a/desktop/tools/macos_update_check.py b/desktop/tools/macos_update_check.py
+index 440e831..b8f5c9d 100644
+--- a/desktop/tools/macos_update_check.py
++++ b/desktop/tools/macos_update_check.py
+@@ -2799,7 +2799,10 @@ def android_helper_status():
+ def run_workspace_xctest(mode, row, folder, installed, work, evidence, steps, result):
+     """Run the original production UI check on the caller's verified installed package."""
+     origin = json.loads((folder / "PREPARED.json").read_text())["origin"]
+-    source, harness = installed["sourceCommit"], os.environ["GITHUB_SHA"]
++    source = installed["sourceCommit"]
++    checkout = Path(__file__).resolve().parents[2]
++    harness = subprocess.check_output(["/usr/bin/git", "-C", str(checkout), "rev-parse", "HEAD"],
++                                      text=True, timeout=15).strip()
+     same_frozen_source = bool(os.environ.get("MRK_FROZEN_RELEASE_MEDIA")) and os.environ.get("GITHUB_REF") == "refs/heads/main"
+     need(source == origin["source"] and (source != harness or same_frozen_source) and hex_field(harness, 40)
+          and installed["packageSha256"] == row["packageSha256"], "workspace-xctest-source-binding")

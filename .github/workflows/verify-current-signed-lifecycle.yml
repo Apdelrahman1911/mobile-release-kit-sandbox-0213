@@ -1,6 +1,13 @@
 name: Frozen signed installer lifecycle
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: Exact lifecycle group
+        type: choice
+        options: [full, maintenance]
+        default: full
 
 permissions:
   contents: read
@@ -8,7 +15,7 @@ permissions:
   attestations: read
 
 concurrency:
-  group: frozen-0213-installer-lifecycle
+  group: frozen-0213-installer-lifecycle-${{ inputs.lane }}
   cancel-in-progress: false
 
 env:
@@ -30,7 +37,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        mode: [fresh, update, uninstaller, delete-data, post-reinstall-prepare, archived-upgrade, performance-long]
+        mode: ${{ fromJSON(inputs.lane == 'maintenance' && '["post-reinstall-prepare","archived-upgrade"]' || '["fresh","update","uninstaller","delete-data","post-reinstall-prepare","archived-upgrade","performance-long"]') }}
     steps:
       - name: Admit a clean disposable Apple Silicon console
         env:
@@ -46,6 +53,22 @@ jobs:
           repository: Apdelrahman1911/mobile-release-kit
           ref: ${{ env.SOURCE_COMMIT }}
           persist-credentials: false
+      - name: Bind the harness identity to the checked-out source
+        if: inputs.lane == 'maintenance'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_COMMIT" && "$(git rev-parse 'HEAD^{tree}')" == "$SOURCE_TREE" ]]
+          overlay="$(mktemp "$RUNNER_TEMP/mrk-lifecycle-overlay.XXXXXXXX")"
+          gh api "repos/$GITHUB_REPOSITORY/contents/ios/LifecycleHarnessBinding.patch?ref=$GITHUB_SHA" --jq '.content' |
+            /usr/bin/base64 -D > "$overlay"
+          [[ "$(shasum -a 256 "$overlay" | cut -d' ' -f1)" == 58c93d70a46b4a795ae3def5c5ad58683c1b8b291ea0b3f876552142c53c1106 ]]
+          git apply --check "$overlay"
+          git apply "$overlay"
+          [[ "$(git diff --name-only)" == desktop/tools/macos_update_check.py ]]
+          git diff --check
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           repository: Apdelrahman1911/mobile-release-kit
