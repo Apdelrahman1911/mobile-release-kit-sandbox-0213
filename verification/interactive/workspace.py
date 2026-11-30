@@ -716,6 +716,14 @@ def main(work, action, mode):
         if mode == "git":
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
+        elif mode == "workspace-recovery":
+            from workspace_recovery import active_workspace, renderer_interruption
+            project = (work / "MRK Verification Android").resolve(strict=True)
+            record("active-workspace", lambda result: active_workspace(
+                ui, project, result, need=need, pick=pick_project, inventory=tree_inventory))
+            if ui.project_name == project.name:
+                record("renderer-interruption", lambda result: renderer_interruption(
+                    ui, project, result, need=need, until=until, inventory=tree_inventory))
         elif mode == "metadata-locales":
             from metadata_locales import exercise
             record(mode, lambda result: exercise(ui, work, result, need=need, pick=pick_project,
@@ -821,7 +829,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "android-helper": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "android-helper": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "workspace-recovery": 2, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
