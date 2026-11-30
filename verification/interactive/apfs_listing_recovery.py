@@ -1,6 +1,7 @@
 """Hit actual APFS pressure with an approved, disposable large listing image."""
 
 import os
+import stat
 from pathlib import Path
 import struct
 import zlib
@@ -8,9 +9,10 @@ import zlib
 from apfs_recovery import full, volume
 from fixtures import tree_inventory
 from macos_release_ui import need, until
+from mobile_release.init_transaction import IMAGE_STATE_NAMES
 
 
-def exercise(ui, work, result, *, configure, pick, restart=None):
+def exercise(ui, work, result, *, configure, pick, restart=None, fixed_staging=False):
     from shutil import copytree
 
     fixture = work / "MRK Verification Android"
@@ -21,26 +23,60 @@ def exercise(ui, work, result, *, configure, pick, restart=None):
     def chunk(name, data):
         return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
 
+    def png(pixels):
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
+                chunk(b"IDAT", zlib.compress(pixels, 1)) + chunk(b"IEND", b""))
+
     pixels = b"".join(b"\0" + os.urandom(width * 3) for _ in range(height))
-    file.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) +
-                     chunk(b"IDAT", zlib.compress(pixels, 1)) + chunk(b"IEND", b""))
+    file.write_bytes(png(pixels))
     exact_input = file.read_bytes()
     with volume(work, result, need) as mount:
         project = mount / "Disposable APFS Listing"
         copytree(fixture, project)
-        pristine = tree_inventory(project)
-        configure(ui, project)
-        pick(ui, file)
-        ui.click("Review exact copy choices", category="button")
         expected = Path("public/store/android/fr-FR/images/phoneScreenshots/synthetic-pressure.png")
         target = project / expected
-        ui.observe_label(expected.as_posix(), contains=True)
+        if fixed_staging:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(png(bytes(height * (1 + width * 3))))
+            target.chmod(0o640)
+            sibling_row = b"\0" + bytes([96]) * (width * 3)
+            target.with_name("sibling.png").write_bytes(png(sibling_row * height))
+        pristine = tree_inventory(project)
+        configure(ui, project)
+
+        def review_copy():
+            pick(ui, file)
+            if fixed_staging:
+                ui.check_review_box("Replace only the existing public copy at", contains=True)
+            ui.click("Review exact copy choices", category="button")
+            ui.observe_label(expected.as_posix(), contains=True)
+            if fixed_staging:
+                ui.observe_label("Replace this exact public copy", contains=True)
+
+        review_copy()
         need(tree_inventory(project) == pristine, "large-review-changed-files-before-consent")
         result["largeBlueprintReviewedWithoutMutation"] = True
-        filler = full(mount, result, need)
+        if fixed_staging:
+            # Leave room for the transaction header and the first write, and
+            # keep remaining usable space below the exact incoming image size.
+            filler = mount / "outside-project-pressure.bin"
+            def available_bytes():
+                info = os.statvfs(mount)
+                return info.f_bavail * info.f_frsize
+            with filler.open("xb", buffering=0) as stream:
+                for _ in range(192):
+                    if available_bytes() <= 4 * 1024**2:
+                        break
+                    stream.write(os.urandom(512 * 1024))
+            result["bytesAvailableBeforeReviewedApply"] = available_bytes()
+        else:
+            filler = full(mount, result, need)
         try:
-            stat = os.statvfs(mount)
-            need(len(exact_input) > stat.f_bavail * stat.f_frsize and len(exact_input) < 10 * 1024**2,
+            free = os.statvfs(mount)
+            available = free.f_bavail * free.f_frsize
+            if fixed_staging:
+                need(1024**2 <= available <= 4 * 1024**2, "pressure-outside-partial-write-window")
+            need(len(exact_input) > available and len(exact_input) < 10 * 1024**2,
                  "image-does-not-exceed-remaining-bounded-volume-allocation")
             ui.check_review_box("I reviewed every destination, replacement and final order.", contains=True)
             ui.click("Confirm local image copy", category="button")
@@ -60,9 +96,20 @@ def exercise(ui, work, result, *, configure, pick, restart=None):
                 result["originalOutcomeHeadings"] = until(observe_terminal, 28, "no-original-full-copy-outcome")
             result["originalsPreservedAfterFullCopyAttempt"] = (
                 {k: v for k, v in tree_inventory(project).items() if k in pristine} == pristine and file.read_bytes() == exact_input)
-            result["unapprovedTargetAbsentAfterFullCopyAttempt"] = not target.exists()
-            need(result["originalsPreservedAfterFullCopyAttempt"] and result["unapprovedTargetAbsentAfterFullCopyAttempt"],
-                 "full-recovery-copy-exposed-unconfirmed-bytes")
+            if fixed_staging:
+                need(result["originalsPreservedAfterFullCopyAttempt"] and tree_inventory(project) == pristine,
+                     "pressure-changed-existing-image-or-left-files-in-the-journal")
+                need(result["originalOutcomeHeadings"] == ["Image review ended"], "patched-staging-did-not-settle")
+                ui.click("Native outcome, not a retry receipt", category="disclosuretriangle")
+                for label in ("not_started", "clean", "settled", "filesystem_error"):
+                    ui.observe_label(label)
+                need(not any(os.path.lexists(project / name) for name in IMAGE_STATE_NAMES),
+                     "patched-original-retained-a-journal-directory")
+                result["originalEnospcSettledCleanlyWithExistingFilesPreserved"] = True
+            else:
+                result["unapprovedTargetAbsentAfterFullCopyAttempt"] = not target.exists()
+                need(result["originalsPreservedAfterFullCopyAttempt"] and result["unapprovedTargetAbsentAfterFullCopyAttempt"],
+                     "full-recovery-copy-exposed-unconfirmed-bytes")
         finally:
             filler.unlink()
         need(tree_inventory(fixture) == baseline_fixture and file.read_bytes() == exact_input,
@@ -111,9 +158,7 @@ def exercise(ui, work, result, *, configure, pick, restart=None):
         except AssertionError:
             ui.click("Cancel / close original review", category="button")
             ui.reveal("Choose image files…", category="button", enabled=True, actionable=True)
-        pick(ui, file)
-        ui.click("Review exact copy choices", category="button")
-        ui.observe_label(expected.as_posix(), contains=True)
+        review_copy()
         need(tree_inventory(project) == pristine, "fresh-reviewed-retry-mutated-before-consent")
         ui.check_review_box("I reviewed every destination, replacement and final order.", contains=True)
         ui.click("Confirm local image copy", category="button")
@@ -124,7 +169,17 @@ def exercise(ui, work, result, *, configure, pick, restart=None):
             ui.observe_label("Reviewed public images copied locally", role="heading", timeout=25)
         actual = tree_inventory(project)
         need(target.is_file() and target.read_bytes() == exact_input and
-             {k: v for k, v in actual.items() if k != expected.as_posix()} == pristine,
+             {k: v for k, v in actual.items() if k != expected.as_posix()} ==
+             {k: v for k, v in pristine.items() if k != expected.as_posix()},
              "recovered-fresh-copy-did-not-match-original-reviewed-operation")
         result["freshAuthorizedRetryCompletedWithExactOutput"] = True
-        result["passed"] = True
+        if fixed_staging:
+            need(stat.S_IMODE(target.stat().st_mode) == 0o640 and file.read_bytes() == exact_input,
+                 "fresh-copy-changed-the-destination-mode-or-source")
+            result["replacementPreservedModeAndSource"] = True
+            restart(result)
+            need(tree_inventory(project) == actual and tree_inventory(fixture) == baseline_fixture,
+                 "restart-changed-the-settled-image-or-independent-project")
+            result["committedReplacementPersistedAfterRestart"] = True
+    need(result.get("isolatedVolumeDetached"), "disposable-volume-did-not-detach")
+    result["passed"] = True
