@@ -51,6 +51,30 @@ def exercise(ui, work, result, *, need, pick, select, inventory):
         ui.command("text.insert", text=value)
         need(get(label) == value, "locale-specific-field-did-not-update")
 
+    def press_check():
+        # WebKit can move AX child indices while the scroll updates the text
+        # help rows. Reacquire the visible original control after scrolling.
+        selector = {"label": "Check text", "role": "button", "enabled": True}
+        ui.scroll_to(selector, None)
+        from macos_release_ui import until
+
+        def current_button():
+            response = ui.command("element.find", selector=selector)
+            rows = response["nodes"]
+            if len(rows) == 1 and rows[0]["visible"] and rows[0].get("bounds"):
+                return ui.original_node("Check text", response)[1]
+            return None
+
+        button = until(current_button, 12, "enabled-current-text-check-not-observed")
+        bounds = button["bounds"]
+        need(bounds["width"] >= 16 and bounds["height"] >= 12, "clipped-current-text-check")
+        root = ui.command("tree.snapshot", format="compact", limit=3)["nodes"][0]
+        need(root["id"] == f"mac:{ui.payload_pid()}:0" and root["role"] == "window",
+             "text-check-owner-changed-before-input")
+        ui.command("pointer.click", x=bounds["x"] + bounds["width"] // 2,
+                   y=bounds["y"] + bounds["height"] // 2, settle="fast",
+                   settle_timeout_ms=2000, return_diff=True)
+
     def save_field(relative, value, button_label, prior):
         ui.click("Review changes", category="button")
         ui.observe_label("Save text…", role="button")
@@ -94,13 +118,13 @@ def exercise(ui, work, result, *, need, pick, select, inventory):
         need(get(label) == IOS_FIELDS[file], "ios-original-fields-did-not-match")
     result["readAllFiveIOSFields"] = True
     set_value("Support URL", "http://example.invalid/help")
-    ui.click("Check text", category="button")
+    press_check()
     ui.observe_label("Needs changes", contains=True)
     need(not ui.observe_label("Review changes", role="button")["enabled"], "invalid-ios-url-could-be-reviewed")
     result["nonHTTPSRefused"] = True
     iOS_value = "https://example.invalid/updated-help"
     set_value("Support URL", iOS_value)
-    ui.click("Check text", category="button")
+    press_check()
     ui.observe_label("Text looks good", contains=True)
     need(inventory(project) == baseline, "validation-changed-project-files")
     result["validIOSFormatAndNoChanges"] = True
@@ -108,7 +132,7 @@ def exercise(ui, work, result, *, need, pick, select, inventory):
     result["iOSExactSaveAndRefreshedReadback"] = True
     select(ui, "Language", "android / en-US")
     need(get("Short description") == draft, "ios-save-lost-android-draft")
-    ui.click("Check text", category="button")
+    press_check()
     ui.observe_label("Text looks good", contains=True)
     save_field("public/store/android/en-US/short_description.txt", draft, "Short description", current)
     result["androidExactSaveAndRefreshedReadback"] = True
