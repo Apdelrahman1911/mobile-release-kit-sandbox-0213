@@ -380,7 +380,11 @@ def git_write_fixture(work, env, result):
     read("add", "--", version)
     read("commit", "-m", "Disposable target version")
     expected_tip = read("rev-parse", "HEAD").strip()
-    read("switch", "main")
+    # The public fixture must resemble a regular checkout within its 0700
+    # disposable root. The enclosing job's private umask otherwise creates a
+    # 0600 version file that Desktop correctly refuses to switch.
+    subprocess.check_output([*git, "switch", "main"], env=env, timeout=20, umask=0o022)
+    assert (project / version).stat().st_mode & 0o777 == 0o644
     initial_tip = read("rev-parse", "HEAD").strip()
     assert read("status", "--porcelain=v1") == b"" and expected_tip != initial_tip
     tracked = read("ls-files", "-z").decode().rstrip("\x00").split("\x00")
