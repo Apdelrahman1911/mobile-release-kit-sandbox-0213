@@ -222,8 +222,13 @@ def android_helper(ui, work, result):
     menu(ui, "Activity", "Build / archive")
     request = "Request system-service registration"
     ui.click("Read service action status", category="button")
-    ui.click("Check installed service", category="button")
-    ui.observe_label("Not registered with macOS. Read-only service observation returned.", contains=True)
+    ui.click("Check installed service", category="button", region="Android system service setup")
+    try:
+        ui.observe_label("Read-only service observation returned", contains=True, timeout=12)
+    except AssertionError:
+        ui.click("Read service action status", category="button")
+        ui.observe_label("Read-only service observation returned", contains=True, timeout=22)
+    ui.observe_label("Not registered with macOS", contains=True)
     result["absentHelperConfirmed"] = True
     need(not ui.observe_label(request, role="button")["enabled"], "service-registration-enabled-before-consent")
     result["registrationRequiredSeparateConsent"] = True
@@ -639,12 +644,33 @@ def cli_version(ui, work, result):
     ui.click("Allow selected project for 1 hour", category="button")
     ui.observe_label("1 project was allowed at last check", contains=True)
     ui.page("Overview")
-    ui.click("Edit version & build number", category="disclosuretriangle", contains=True)
-    ui.click("Check writer availability", category="button")
-    until(lambda: ui.observe_label("Open saved version editor", role="button", timeout=8)["enabled"],
-          18, "saved-version-writer-original-admission-not-observed")
-    ui.click("Advanced: CLI version preparation", category="disclosuretriangle", contains=True)
-    ui.click("Advanced: allow installed CLI to save this review", category="disclosuretriangle", contains=True)
+
+    def disclosure(label):
+        selector = {"label": label, "role": "disclosuretriangle", "enabled": True}
+        for _ in range(16):
+            response = ui.command("element.find", selector=selector)
+            _, node = ui.original_node(label, response)
+            if node["visible"] and node.get("bounds"):
+                if node.get("text") != "True":
+                    ui.click(label, category="disclosuretriangle")
+                return
+            root = ui.command("tree.snapshot", format="compact", limit=4)["nodes"][0]
+            need(root["id"] == f"mac:{ui.payload_pid()}:0" and root["role"] == "window"
+                 and node.get("raw_bounds"), "original-version-disclosure-scroll-owner-not-proven")
+            box = root["bounds"]
+            x = box["x"] + box["width"] * 2 // 3
+            y = box["y"] + box["height"] // 2
+            ui.command("pointer.scroll", x=x, y=y, dy=6 if node["raw_bounds"]["y"] > y else -6)
+        raise AssertionError("original-version-disclosure-remained-offscreen")
+
+    disclosure("Edit version & build number")
+    button = ui.observe_label("Open saved version editor", role="button")
+    if not button["enabled"]:
+        ui.click("Check writer availability", category="button")
+        until(lambda: ui.observe_label("Open saved version editor", role="button", timeout=8)["enabled"],
+              18, "saved-version-writer-original-admission-not-observed")
+    disclosure("Advanced: CLI version preparation")
+    result["originalSignedVersionPreparationPanelOpened"] = True
     cli = macos_release_ui.CLI
 
     def invoke(command, *args):
@@ -716,6 +742,7 @@ def cli_version(ui, work, result):
          reviewed["beforeSha256"] == hashlib.sha256(original).hexdigest() and version_path.read_bytes() == original,
          "reviewed-version-changed-before-approval")
     result["reviewBeforeSave"] = True
+    disclosure("Advanced: allow installed CLI to save this review")
     button = "Allow this version Save once"
     selector = {"label": button, "role": "button"}
     _, action = ui.original_node(button, ui.command("element.find", selector=selector))

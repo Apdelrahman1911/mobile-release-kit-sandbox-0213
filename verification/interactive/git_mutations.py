@@ -233,6 +233,14 @@ def branch_mutations(ui, work, result, choose_project, menu, lane="all"):
                 ui.observe_label(outcome, role="heading", timeout=30)
             except AssertionError:
                 if lane in {"git-rename", "git-switch"}:
+                    try:
+                        details = ui.command("element.find", selector={"label": "Action details", "role": "disclosuretriangle",
+                                                                         "within": {"label": "Local Git action status"}})["nodes"]
+                        if len(details) == 1 and details[0].get("text") != "True":
+                            ui.click("Action details", category="disclosuretriangle", region="Local Git action status")
+                    except Exception:
+                        if ui.ownership_conflict:
+                            raise
                     original = ui.command("tree.snapshot", format="full", limit=800)["nodes"]
                     owners = [n["id"] for n in original if n.get("name") == "Local Git action status"]
                     if len(owners) == 1:
