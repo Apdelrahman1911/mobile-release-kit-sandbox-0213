@@ -51,6 +51,31 @@ def exercise(ui, work, result, *, need, pick, select, inventory):
         ui.command("text.insert", text=value)
         need(get(label) == value, "locale-specific-field-did-not-update")
 
+    def save_field(relative, value, button_label, prior):
+        ui.click("Review changes", category="button")
+        ui.observe_label("Save text…", role="button")
+        ui.click("Save text…", category="button")
+        ui.observe_label("Save your Store text?", contains=True)
+        need(not ui.observe_label("Save text", role="button")["enabled"], "text-save-enabled-before-consent")
+        ui.click("Keep reviewing", category="button")
+        need(inventory(project) == prior, "cancelled-locale-save-changed-files")
+        ui.click("Save text…", category="button")
+        ui.check_review_box("I reviewed the changes.", contains=True)
+        ui.click("Save text", category="button")
+        try:
+            ui.observe_label("Text saved", role="heading", timeout=12)
+        except AssertionError:
+            ui.click("Check save status", category="button")
+            ui.observe_label("Text saved", role="heading", timeout=25)
+        actual = inventory(project)
+        need((project / relative).read_bytes() == value.encode() and
+             {k: v for k, v in actual.items() if k != relative} ==
+             {k: v for k, v in prior.items() if k != relative},
+             "locale-save-changed-unreviewed-files")
+        ui.click("Refresh text", category="button")
+        need(get(button_label) == value, "saved-locale-did-not-read-back")
+        return actual
+
     ui.click("Load text", category="button")
     need(get("Short description") == ANDROID_FIELDS["short_description.txt"], "english-original-short-description")
     draft = "Scoped, unsaved English copy"
@@ -73,11 +98,20 @@ def exercise(ui, work, result, *, need, pick, select, inventory):
     ui.observe_label("Needs changes", contains=True)
     need(not ui.observe_label("Review changes", role="button")["enabled"], "invalid-ios-url-could-be-reviewed")
     result["nonHTTPSRefused"] = True
-    set_value("Support URL", "https://example.invalid/updated-help")
+    iOS_value = "https://example.invalid/updated-help"
+    set_value("Support URL", iOS_value)
     ui.click("Check text", category="button")
     ui.observe_label("Text looks good", contains=True)
     need(inventory(project) == baseline, "validation-changed-project-files")
     result["validIOSFormatAndNoChanges"] = True
+    current = save_field("public/store/ios/en-US/support_url.txt", iOS_value, "Support URL", baseline)
+    result["iOSExactSaveAndRefreshedReadback"] = True
+    select(ui, "Language", "android / en-US")
+    need(get("Short description") == draft, "ios-save-lost-android-draft")
+    ui.click("Check text", category="button")
+    ui.observe_label("Text looks good", contains=True)
+    save_field("public/store/android/en-US/short_description.txt", draft, "Short description", current)
+    result["androidExactSaveAndRefreshedReadback"] = True
     result["passed"] = True
 
 
