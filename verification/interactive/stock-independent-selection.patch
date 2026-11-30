@@ -1,8 +1,7 @@
 diff --git a/desktop/tools/macos_release_ui.py b/desktop/tools/macos_release_ui.py
-index 722a763..9655075 100644
 --- a/desktop/tools/macos_release_ui.py
 +++ b/desktop/tools/macos_release_ui.py
-@@ -748,10 +748,16 @@ def observe(work, action, media, suite):
+@@ -748,10 +748,16 @@
          ui.click("Save text…", category="button")
          ui.click("I reviewed the changes.", category="checkbox")
          ui.click("Save text", category="button")
@@ -20,7 +19,26 @@ index 722a763..9655075 100644
          ui.click("Refresh text", category="button")
          need(title() == replacement, "saved-public-text-readback")
  
-@@ -1185,7 +1191,7 @@ def observe(work, action, media, suite):
+@@ -824,6 +830,18 @@
+         reject("observe", "not-a-project", code=2, reason="invalid_request")
+         foreign = "f" * 32 if project_id != "f" * 32 else "e" * 32
+         reject("observe", foreign, code=4, reason="access_denied")
++        if os.environ.get("MRK_OBSERVE_ACTUAL_LEASE") == "1":
++            import sys
++            sys.path.insert(0, os.environ["MRK_LEASE_SCRIPT_DIR"])
++            from cli_lease_expiry import inventory
++            started = time.monotonic()
++            remaining = request("status", kind="info")["remainingAccessMs"]
++            need(type(remaining) is int and 0 < remaining <= 3600000, "original-remaining-lease-invalid")
++            (work / "cli-read-lease.json").write_text(json.dumps({
++                "pid": ui.payload_pid(), "startMonotonicSeconds": started, "remainingAccessMs": remaining,
++                "project": str(project), "projectInventory": inventory(project),
++            }) + "\n")
++            return
+         ui.click("Turn off access", category="button")
+         ui.node("Off at last check", category="statictext", contains=True)
+         for command in ("observe", "requests", "android-tools", "repository", "operations"):
+@@ -1185,7 +1203,7 @@
          if suite in independent_journeys:
              name, journey = independent_journeys[suite]
              if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
@@ -29,7 +47,7 @@ index 722a763..9655075 100644
                      scenario(name, journey)
                  else:
                      scenarios[name] = dict(status="Blocked", reason="Fixture project selection failed")
-@@ -1193,7 +1199,7 @@ def observe(work, action, media, suite):
+@@ -1193,7 +1211,7 @@
              return 0 if scenarios.keys() == SUITE_SCENARIOS[suite] and all(row["status"] == "Passed" for row in scenarios.values()) else 1
          if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
              scenario("cancel-native-project-picker", cancel_picker)

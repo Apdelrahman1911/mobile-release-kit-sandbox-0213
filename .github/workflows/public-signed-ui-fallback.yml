@@ -14,12 +14,12 @@ jobs:
       github.event.repository.private == false && github.event_name == 'push' &&
       github.ref == 'refs/heads/verify/batched-0213-feature-coverage'
     runs-on: macos-26
-    timeout-minutes: ${{ matrix.group == 'cli-lease-expiry' && 85 || 42 }}
+    timeout-minutes: ${{ matrix.group == 'stock-cli-lease' && 85 || 42 }}
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        group: [manual-version]
+        group: [stock-cli-lease]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:
@@ -119,6 +119,7 @@ jobs:
           mkdir "$MRK_BATCH_WORK/evidence"
           suite=workspace
           case "$VALIDATION_GROUP" in
+            stock-cli-lease) suite=cli-read ;;
             stock-workspace|stock-metadata|stock-projects|stock-cli-read|stock-vault-lifecycle)
               suite="${VALIDATION_GROUP#stock-}" ;;
           esac
@@ -143,7 +144,7 @@ jobs:
         run: |
           set -euo pipefail
           overlay="$GITHUB_WORKSPACE/sandbox/verification/interactive/stock-independent-selection.patch"
-          [[ "$(shasum -a 256 "$overlay" | cut -d' ' -f1)" == 2105fd44cbd2ae392d8552e91dda23e1aad190ee81e01d39bf338c9d077119d0 ]]
+          [[ "$(shasum -a 256 "$overlay" | cut -d' ' -f1)" == 7884f7cd5bd7b6e6fa77e17469bb19879a663926efbc983ffcc9555ba1073828 ]]
           git apply --check "$overlay"
           git apply "$overlay"
           [[ "$(git diff --name-only)" == desktop/tools/macos_release_ui.py ]]
@@ -169,6 +170,10 @@ jobs:
           PY
           (
             set +e
+            if [[ "$VALIDATION_GROUP" == stock-cli-lease ]]; then
+              export MRK_OBSERVE_ACTUAL_LEASE=1
+              export MRK_LEASE_SCRIPT_DIR="$GITHUB_WORKSPACE/sandbox/verification/interactive"
+            fi
             python -I -B "$GITHUB_WORKSPACE/sandbox/verification/interactive/workspace.py" "$MRK_UI_WORK" \
               "$GITHUB_WORKSPACE/ui-action-source" "$VALIDATION_GROUP"
             printf '%s\n' "$?" > "$MRK_UI_WORK/observer-status"
@@ -207,7 +212,7 @@ jobs:
           test -f "$MRK_UI_WORK/observer-status"
           test "$(cat "$MRK_UI_WORK/observer-status")" = 0
       - name: Observe the original installed CLI grant expire on the unmodified clock
-        if: matrix.group == 'cli-lease-expiry'
+        if: matrix.group == 'stock-cli-lease'
         working-directory: product
         run: |
           set -euo pipefail
