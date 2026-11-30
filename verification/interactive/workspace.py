@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import subprocess
 import time
 from pathlib import Path
@@ -204,16 +205,21 @@ def android_helper(ui, work, result):
     project = (work / "MRK Verification Android").resolve(strict=True)
     baseline = tree_inventory(project)
     pick_project(ui, project)
+    ui.page("Build & release")
+    ui.click("Refresh saved configuration", category="button")
+    ui.click("Read saved version", category="button")
+    ui.node("Review saved inputs", category="button", enabled=True)
+    result["originalSavedInputsObserved"] = True
     ui.page("Build tools")
-    service = "Android system service setup"
     request = "Request system-service registration"
-    ui.click("Check installed service", category="button", region=service)
+    ui.click("Read service action status", category="button")
+    ui.click("Check installed service", category="button")
     ui.observe_label("Not registered with macOS. Read-only service observation returned.", contains=True)
     result["absentHelperConfirmed"] = True
     need(not ui.observe_label(request, role="button")["enabled"], "service-registration-enabled-before-consent")
     result["registrationRequiredSeparateConsent"] = True
     ui.check_review_box("I authorize one registration request for the fixed Android helper", contains=True)
-    ui.click(request, category="button", region=service)
+    ui.click(request, category="button")
     result["oneRegistrationRequestSubmitted"] = True
     try:
         ui.observe_label("Registration request returned", contains=True, timeout=16)
@@ -223,7 +229,7 @@ def android_helper(ui, work, result):
         need(tree_inventory(project) == baseline, "service-request-changed-project-bytes")
         result["exactProjectUnchanged"] = True
         return
-    ui.click("Check installed service", category="button", region=service)
+    ui.click("Check installed service", category="button")
     ui.observe_label("Enabled in macOS. Read-only service observation returned.", contains=True, timeout=22)
     result["enabledHelperConfirmed"] = True
     ui.click("About this installation", category="disclosuretriangle", contains=True)
@@ -710,8 +716,58 @@ def main(work, action, mode):
         if mode == "git":
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
-        elif mode == "manual-version":
-            record(mode, lambda result: manual_version(ui, work, result))
+        elif mode == "metadata-locales":
+            from metadata_locales import exercise
+            record(mode, lambda result: exercise(ui, work, result, need=need, pick=pick_project,
+                                                 select=menu, inventory=tree_inventory))
+        elif mode in {"manual-version", "manual-version-reopen"}:
+            def verify_version(result):
+                nonlocal connection, client
+                manual_version(ui, work, result)
+                if mode == "manual-version":
+                    return
+                project = (work / "MRK Verification Android").resolve(strict=True)
+                saved = tree_inventory(project)
+                previous_pid = ui.payload_pid()
+                ui.keys("command", "q")
+                ui.observe_label("Quit and discard unsaved drafts?", contains=True)
+                ui.click("Quit", category="button")
+                until(lambda: macos_release_ui.call("/usr/bin/pgrep", "-f", macos_release_ui.PAYLOAD_PATTERN,
+                      check=False).returncode == 1, 18, "original-version-payload-did-not-quit")
+                result["originalAppQuit"] = True
+                macos_release_ui.call("/usr/bin/open", "-a", str(APP))
+                new_pid = until(lambda: ui.reopened_payload_pid(previous_pid), 18, "new-version-payload-unavailable")
+                previous = {str(path) for path in Path(os.environ["RUNNER_TEMP"]).glob("ui-session-*/connection.json")}
+                token = secrets.token_hex(32)
+                (work / "reopen-token").write_text(token + "\n")
+                request = work / "reopen-request.next"
+                request.write_text(hashlib.sha256(token.encode()).hexdigest() + "\n")
+                request.replace(work / "reopen-token-digest")
+                client.close()
+                (connection.parent / "stop").touch()
+                connection, client = open_session(work, action, previous=previous, token_name="reopen-token")
+                ui.client = client
+                need(ui.payload_pid() == new_pid, "original-version-restart-pid")
+                ui.project_name = None
+                ui.click("Overview", category="button", region="Workspace navigation")
+                empty = PAGE_HEADINGS["Overview"]
+                def active_heading():
+                    nodes = ui.command("tree.snapshot", format="full", limit=450)["nodes"]
+                    labels = {label for node in nodes if node["role"] == "heading"
+                              for label in (node.get("name"), node.get("text"))}
+                    choices = labels & {empty, project.name}
+                    return next(iter(choices)) if len(choices) == 1 else None
+                if until(active_heading, 25, "original-reopened-overview-not-observed") == empty:
+                    pick_project(ui, project)
+                editor = "Open saved version editor"
+                if not ui.command("element.find", selector={"label": editor, "role": "button"})["nodes"]:
+                    ui.click("Edit version & build number", category="disclosuretriangle", contains=True)
+                ui.click(editor, category="button")
+                ui.observe_label("Values: 1.0.1 · Build 2.", contains=True)
+                need(tree_inventory(project) == saved, "reopening-changed-exact-version-project")
+                result["reopenedExactSavedVersion"] = True
+                (work / "reopen-token").unlink(missing_ok=True)
+            record(mode, verify_version)
         elif mode == "cli-lease-expiry":
             record("cli-lease-admission", lambda result: cli_lease_admission(ui, work, result))
         elif mode == "android-helper":
@@ -765,7 +821,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "android-helper": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "manual-version": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "android-helper": 1, "artifact-bytes": 1, "cli-lease-expiry": 1, "manual-version": 1, "manual-version-reopen": 1, "metadata-locales": 1, "github-readiness": 1, "github-local-availability": 1, "git-commit": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
