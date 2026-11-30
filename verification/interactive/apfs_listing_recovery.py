@@ -7,7 +7,7 @@ import zlib
 
 from apfs_recovery import full, volume
 from fixtures import tree_inventory
-from macos_release_ui import need
+from macos_release_ui import need, until
 
 
 def exercise(ui, work, result, *, configure, pick):
@@ -45,24 +45,52 @@ def exercise(ui, work, result, *, configure, pick):
             ui.check_review_box("I reviewed every destination, replacement and final order.", contains=True)
             ui.click("Confirm local image copy", category="button")
             result["oneExactImageCopySubmittedWhileDiskFull"] = True
-            status = ui.command("element.find", selector={"label": "Observe original status", "role": "button", "enabled": True})
-            if len(status["nodes"]) == 1:
+            terminal = {"Image review ended", "Image operation is unverified", "Image copy or cleanup is unconfirmed",
+                        "Image recovery needs attention", "Images written; completion needs attention",
+                        "Reviewed public images copied locally"}
+            def observe_terminal():
+                nodes = ui.command("tree.snapshot", format="full", limit=450)["nodes"]
+                values = {node.get(key) for node in nodes for key in ("name", "text")}
+                states = values & terminal
+                return sorted(states) if states else None
+            try:
+                result["originalOutcomeHeadings"] = until(observe_terminal, 13, "original-full-copy-still-unresolved")
+            except AssertionError:
                 ui.click("Observe original status", category="button")
+                result["originalOutcomeHeadings"] = until(observe_terminal, 28, "no-original-full-copy-outcome")
             result["originalsPreservedAfterFullCopyAttempt"] = (
                 {k: v for k, v in tree_inventory(project).items() if k in pristine} == pristine and file.read_bytes() == exact_input)
-            result["unsignedTargetAbsentAfterFullCopyAttempt"] = not target.exists()
-            need(result["originalsPreservedAfterFullCopyAttempt"] and result["unsignedTargetAbsentAfterFullCopyAttempt"],
+            result["unapprovedTargetAbsentAfterFullCopyAttempt"] = not target.exists()
+            need(result["originalsPreservedAfterFullCopyAttempt"] and result["unapprovedTargetAbsentAfterFullCopyAttempt"],
                  "full-recovery-copy-exposed-unconfirmed-bytes")
-            rows = ui.command("tree.snapshot", format="full", limit=450)["nodes"]
-            joined = " ".join((row.get("name") or "") + " " + (row.get("text") or "") for row in rows)
-            public_codes = ("recovery required", "No success", "outcome is unverified", "Image copy did not complete",
-                            "Copy did not complete", "Image copy needs attention", "no changes")
-            result["originalUnconfirmedOrFailedLabels"] = [item for item in public_codes if item.casefold() in joined.casefold()]
         finally:
             filler.unlink()
         need(tree_inventory(fixture) == baseline_fixture and file.read_bytes() == exact_input,
              "full-disposable-copy-changed-original-source")
         result["pressureClearedAndIndependentSourcePreserved"] = True
-        # A surviving recovery journal stays owned by the original operation.
-        # The failure path must not delete or replay it to manufacture a pass.
-        result["passed"] = bool(result["originalUnconfirmedOrFailedLabels"])
+        # Retry only a new review after a settled original and unchanged project.
+        # A surviving original recovery journal stays intact.
+        if result["originalOutcomeHeadings"] != ["Image review ended"] or tree_inventory(project) != pristine:
+            return
+        try:
+            ui.reveal("Choose image files…", category="button", enabled=True, actionable=True)
+        except AssertionError:
+            ui.click("Cancel / close original review", category="button")
+            ui.reveal("Choose image files…", category="button", enabled=True, actionable=True)
+        pick(ui, file)
+        ui.click("Review exact copy choices", category="button")
+        ui.observe_label(expected.as_posix(), contains=True)
+        need(tree_inventory(project) == pristine, "fresh-reviewed-retry-mutated-before-consent")
+        ui.check_review_box("I reviewed every destination, replacement and final order.", contains=True)
+        ui.click("Confirm local image copy", category="button")
+        try:
+            ui.observe_label("Reviewed public images copied locally", role="heading", timeout=15)
+        except AssertionError:
+            ui.click("Observe original status", category="button")
+            ui.observe_label("Reviewed public images copied locally", role="heading", timeout=25)
+        actual = tree_inventory(project)
+        need(target.is_file() and target.read_bytes() == exact_input and
+             {k: v for k, v in actual.items() if k != expected.as_posix()} == pristine,
+             "recovered-fresh-copy-did-not-match-original-reviewed-operation")
+        result["freshAuthorizedRetryCompletedWithExactOutput"] = True
+        result["passed"] = True
