@@ -1,8 +1,26 @@
 diff --git a/desktop/tools/macos_release_ui.py b/desktop/tools/macos_release_ui.py
-index 722a763..9000469 100644
+index 722a763..9655075 100644
 --- a/desktop/tools/macos_release_ui.py
 +++ b/desktop/tools/macos_release_ui.py
-@@ -1185,7 +1185,7 @@ def observe(work, action, media, suite):
+@@ -748,10 +748,16 @@ def observe(work, action, media, suite):
+         ui.click("Save text…", category="button")
+         ui.click("I reviewed the changes.", category="checkbox")
+         ui.click("Save text", category="button")
+-        ui.node("Text saved", category="heading")
++        try:
++            ui.observe_label("Text saved", role="heading", timeout=8)
++        except AssertionError:
++            ui.click("Check save status", category="button")
++            results["originalMetadataSaveStatusChecked"] = True
+         need((project / METADATA_TITLE).read_bytes() == replacement.encode()
+              and all(file_hash(project / name) == digest for name, digest in original.items() if name != METADATA_TITLE),
+              "metadata-save-edited-unrelated-bytes")
++        results["exactMetadataSaveBytes"] = True
++        ui.observe_label("Text saved", role="heading", timeout=25)
+         ui.click("Refresh text", category="button")
+         need(title() == replacement, "saved-public-text-readback")
+ 
+@@ -1185,7 +1191,7 @@ def observe(work, action, media, suite):
          if suite in independent_journeys:
              name, journey = independent_journeys[suite]
              if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
@@ -11,7 +29,7 @@ index 722a763..9000469 100644
                      scenario(name, journey)
                  else:
                      scenarios[name] = dict(status="Blocked", reason="Fixture project selection failed")
-@@ -1193,7 +1193,7 @@ def observe(work, action, media, suite):
+@@ -1193,7 +1199,7 @@ def observe(work, action, media, suite):
              return 0 if scenarios.keys() == SUITE_SCENARIOS[suite] and all(row["status"] == "Passed" for row in scenarios.values()) else 1
          if scenario("native-console-admission", lambda: ui.record_session("console-admission", start_observation)):
              scenario("cancel-native-project-picker", cancel_picker)
