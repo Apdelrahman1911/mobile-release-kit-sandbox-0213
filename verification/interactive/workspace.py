@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import time
@@ -115,6 +116,56 @@ def menu(ui, label, choice):
     ui.click(label, category=role, contains=True)
     ui.click(choice, category="menuitem")
 
+
+
+
+def android_history(ui, work, result):
+    project = (work / "MRK Verification Android").resolve(strict=True)
+    config = project / "release/mobile-release.json"
+    config_data = json.loads(config.read_text())
+    config_data.setdefault("source", {}).update(localStoreEnabled=True, candidateBranch="main")
+    config.write_text(json.dumps(config_data, indent=2) + "\n")
+    baseline = tree_inventory(project)
+
+    path = os.fsencode(project)
+    identity = b"MRK-LOCAL-PROJECT-LOCATOR/1\0" + os.getuid().to_bytes(4, "big") + len(path).to_bytes(4, "big") + path
+    journal = Path.home() / ".local/share/mobile-release-kit/local-releases" / hashlib.sha256(identity).hexdigest()
+    need(not journal.exists() and not journal.is_symlink(), "original-android-history-not-absent")
+    pick_project(ui, project)
+    ui.page("Build & release")
+    ui.click("Store delivery", category="radiobutton", region="Release tasks")
+    section = "Local release history"
+    menu(ui, "History action", "Enroll this project for the first time")
+    ui.click("Review enrollment", category="button", region=section)
+    need(not journal.exists(), "android-history-seen-before-consent")
+    ui.check_review_box("I authorize this specific local action.", contains=True)
+    ui.click("Enroll project", category="button", region=section)
+    result["sentEnrolledConsent"] = True
+    ui.click("Refresh history status", category="button", region=section)
+    result["originalStatusRefreshed"] = True
+    first = journal / "0001.json"
+
+    def original_genesis():
+        if journal.is_symlink() or first.is_symlink() or not first.is_file():
+            return False
+        if first.stat().st_size > 32768 or journal.stat().st_uid != os.getuid():
+            return False
+        observed = json.loads(first.read_bytes())
+        return (observed.get("sequence"), observed.get("origin"), observed.get("phase")) == (
+            1, "local-desktop", "genesis")
+
+    try:
+        until(original_genesis, 18, "android-owned-journal-not-observed")
+        result["originalGenesisObserved"] = True
+    finally:
+        ui.snapshot("android-original-history")
+    ui.observe_label("Verified local history", timeout=22)
+    ui.observe_label("Checkpoint 1", contains=True, timeout=22)
+    result["exactHistoryReadback"] = True
+    need(tree_inventory(project) == baseline, "android-history-changed-project-bytes")
+    result["originalProjectPreserved"] = True
+    ui.image("android-original-history")
+    result["passed"] = True
 
 
 def github_readiness(ui, work, result):
@@ -444,6 +495,8 @@ def main(work, action, mode):
         if mode == "git":
             from git_mutations import branch_mutations
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
+        elif mode == "android-history":
+            record("android-history", lambda result: android_history(ui, work, result))
         elif mode == "github-readiness":
             record("github-readiness", lambda result: github_readiness(ui, work, result))
         elif mode == "git-branches":
@@ -481,7 +534,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"github-readiness": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "github-readiness": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 

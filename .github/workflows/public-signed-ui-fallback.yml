@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [github-readiness]
+        group: [android-history]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:
