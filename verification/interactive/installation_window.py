@@ -87,3 +87,46 @@ def maintenance(ui, work, result):
     result["freshOriginalProcessAndWindowReopened"] = True
     result["helperStayedAbsent"] = True
     result["passed"] = True
+
+
+def fullscreen_shortcut(ui, work, result):
+    script = work / "owned-fullscreen-state.js"
+    script.write_text(WINDOW)
+    pid = ui.payload_pid()
+
+    def full():
+        out = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", str(script), str(pid), "read"],
+                             capture_output=True, timeout=10)
+        need(out.returncode == 0, "original-fullscreen-state-unavailable")
+        return json.loads(out.stdout).get("fullscreen")
+    need(full() is False, "original-window-was-already-fullscreen")
+    ui.keys("control", "command", "f")
+    until(lambda: full() is True, 20, "ordinary-shortcut-did-not-open-fullscreen")
+    result["originalWindowEnteredNativeFullscreen"] = True
+    ui.page("Project settings")
+    ui.keys("control", "command", "f")
+    until(lambda: full() is False, 20, "ordinary-shortcut-did-not-close-fullscreen")
+    need(ui.payload_pid() == pid, "fullscreen-changed-original-process")
+    result["originalWindowExitedNativeFullscreen"] = True
+    result["passed"] = True
+
+
+def integrity(ui, work, result):
+    from macos_release_ui import PRODUCT, file_hash
+    state = PRODUCT / "installation-v2.json"
+    fingerprint = file_hash(state)
+    ui.page("Build tools")
+    ui.click("About this installation", category="disclosuretriangle")
+    if not ui.observe_label("Check installation", role="button")["enabled"]:
+        ui.click("Refresh status", category="button")
+    ui.click("Check installation", category="button")
+    result["originalApplicationInstallationCheckSubmitted"] = True
+    try:
+        ui.observe_label("Read-only correspondence observed", contains=True, timeout=18)
+    except AssertionError:
+        ui.click("Refresh status", category="button")
+        ui.observe_label("Read-only correspondence observed", contains=True, timeout=25)
+    (ui.observe_label("bytes matched their protected inventory.", contains=True))
+    need(file_hash(state) == fingerprint, "readonly-installation-check-changed-installation-state")
+    result["originalRuntimeInventoryMatchedAndRecordUnchanged"] = True
+    result["passed"] = True
