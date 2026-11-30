@@ -44,17 +44,25 @@ def exercise(ui, work, result, *, pick, select, native_pick, restart=None, denie
         previous = tree_inventory(vault)
         result["freshEmptyVaultInitialized"] = True
 
-        def available(label):
-            return ui.observe_label(label, role="popupbutton", timeout=7)["enabled"]
-
         def select_ready(label, value):
-            state = ui.observe_label(label, role="popupbutton", timeout=10)
-            if value in (state.get("text"), state.get("value")):
-                return
-            if not state["enabled"]:
-                ui.click("Check storage status", category="button")
-                until(lambda: available(label), 30, "original-vault-menu-did-not-settle-" + label)
-            select(ui, label, value)
+            def menu_state():
+                selector = {"label": label, "role": "popupbutton"}
+                nodes = ui.command("element.find", selector=selector)["nodes"]
+                if len(nodes) != 1:
+                    return None
+                state = nodes[0]
+                if state["enabled"] or value in (state.get("text"), state.get("value")):
+                    return state
+                return None
+            if not menu_state():
+                status = ui.observe_label("Check storage status", role="button", timeout=10)
+                if status["enabled"]:
+                    ui.click("Check storage status", category="button")
+            state = until(menu_state, 25, "original-vault-menu-did-not-settle-" + label)
+            if value not in (state.get("text"), state.get("value")):
+                select(ui, label, value)
+                until(lambda: (menu_state() or {}).get("text") == value or
+                      (menu_state() or {}).get("value") == value, 15, "vault-menu-choice-did-not-settle-" + label)
 
         select_ready("Platform", "iOS")
         stage = ui.observe_label("Release stage", role="popupbutton")

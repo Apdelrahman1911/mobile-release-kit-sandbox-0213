@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import sys
 
+from macos_release_ui import until
+
 
 IOS_FIELDS = {
     "description.txt": "Read public fixture copy for the reversible metadata check.",
@@ -56,8 +58,6 @@ def exercise(ui, work, result, *, need, pick, select, inventory):
         # help rows. Reacquire the visible original control after scrolling.
         selector = {"label": "Check text", "role": "button", "enabled": True}
         ui.scroll_to(selector, None)
-        from macos_release_ui import until
-
         def current_button():
             response = ui.command("element.find", selector=selector)
             rows = response["nodes"]
@@ -75,7 +75,7 @@ def exercise(ui, work, result, *, need, pick, select, inventory):
                    y=bounds["y"] + bounds["height"] // 2, settle="fast",
                    settle_timeout_ms=2000, return_diff=True)
 
-    def save_field(relative, value, button_label, prior):
+    def save_fields(platform, fields, prior):
         ui.click("Review changes", category="button")
         ui.observe_label("Save text…", role="button")
         ui.click("Save text…", category="button")
@@ -92,12 +92,15 @@ def exercise(ui, work, result, *, need, pick, select, inventory):
             ui.click("Check save status", category="button")
             ui.observe_label("Text saved", role="heading", timeout=25)
         actual = inventory(project)
-        need((project / relative).read_bytes() == value.encode() and
-             {k: v for k, v in actual.items() if k != relative} ==
-             {k: v for k, v in prior.items() if k != relative},
+        expected = {f"public/store/{platform}/en-US/{filename}": value.encode()
+                    for filename, (_, value) in fields.items()}
+        need(all((project / relative).read_bytes() == value for relative, value in expected.items()) and
+             {k: v for k, v in actual.items() if k not in expected} ==
+             {k: v for k, v in prior.items() if k not in expected},
              "locale-save-changed-unreviewed-files")
         ui.click("Refresh text", category="button")
-        need(get(button_label) == value, "saved-locale-did-not-read-back")
+        for label, value in fields.values():
+            need(get(label) == value, "saved-locale-did-not-read-back-" + label)
         return actual
 
     ui.click("Load text", category="button")
@@ -122,19 +125,33 @@ def exercise(ui, work, result, *, need, pick, select, inventory):
     ui.observe_label("Needs changes", contains=True)
     need(not ui.observe_label("Review changes", role="button")["enabled"], "invalid-ios-url-could-be-reviewed")
     result["nonHTTPSRefused"] = True
-    iOS_value = "https://example.invalid/updated-help"
-    set_value("Support URL", iOS_value)
+    ios_draft = {
+        "description.txt": ("App description", "Edited public fixture copy."),
+        "keywords.txt": ("Keywords", "fixtures,release,locales"),
+        "privacy_url.txt": ("Privacy policy URL", "https://example.invalid/new-policy"),
+        "support_url.txt": ("Support URL", "https://example.invalid/updated-help"),
+        "release_notes.txt": ("Public release notes", "Updated public release notes."),
+    }
+    for label, value in ios_draft.values():
+        set_value(label, value)
     press_check()
     ui.observe_label("Text looks good", contains=True)
     need(inventory(project) == baseline, "validation-changed-project-files")
     result["validIOSFormatAndNoChanges"] = True
-    current = save_field("public/store/ios/en-US/support_url.txt", iOS_value, "Support URL", baseline)
+    current = save_fields("ios", ios_draft, baseline)
     result["iOSExactSaveAndRefreshedReadback"] = True
     select(ui, "Language", "android / en-US")
     need(get("Short description") == draft, "ios-save-lost-android-draft")
+    android_draft = {
+        "title.txt": ("Title", "Updated public fixture"),
+        "short_description.txt": ("Short description", draft),
+        "full_description.txt": ("Full description", "Updated full public description."),
+    }
+    for label, value in android_draft.values():
+        set_value(label, value)
     press_check()
     ui.observe_label("Text looks good", contains=True)
-    save_field("public/store/android/en-US/short_description.txt", draft, "Short description", current)
+    save_fields("android", android_draft, current)
     result["androidExactSaveAndRefreshedReadback"] = True
     result["passed"] = True
 
