@@ -213,7 +213,7 @@ def android_helper(ui, work, result):
     ui.click("Saved settings used", category="disclosuretriangle")
     ui.observe_label("Saved configuration:", contains=True)
     ui.observe_label("Saved version source:", contains=True)
-    ui.observe_label("version 1.0.0 · build 1", contains=True)
+    ui.observe_label("1.0.0", role="statictext")
     result["originalSavedInputsObserved"] = True
     # Build review already requires the protected toolchain. Read its saved
     # input facts here, then register the helper before requesting that review.

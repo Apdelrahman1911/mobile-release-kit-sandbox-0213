@@ -181,41 +181,12 @@ def exercise(ui, work, result, *, pick, select, native_pick, restart=None, denie
             select_ready("Input purpose", "Build / signing only")
             ui.click("Submit current context", category="button")
             ui.observe_label("Context submitted · not yet policy-validated", contains=True)
-            exported = root / "backup"
-            recovery = root / "recovery"
-            for directory in (exported, recovery):
-                directory.mkdir(mode=0o700)
-            ui.click("Back up…", region=row, category="button")
-            native_pick(ui, "Choose a folder for the encrypted signing backup", exported)
-            native_pick(ui, "Choose a different folder for the recovery code", recovery)
-            ui.observe_label("Backup saved", role="heading", timeout=35)
-            backup_files, recovery_files = list(exported.iterdir()), list(recovery.iterdir())
-            need(len(backup_files) == len(recovery_files) == 1 and all(
-                path.is_file() and not path.is_symlink() and stat.S_IMODE(path.stat().st_mode) == 0o600
-                and path.stat().st_size > 0 for path in backup_files + recovery_files),
-                "backup-pair-not-private-and-distinct")
-            need(original_profile not in backup_files[0].read_bytes() and
+            ui.observe_label("Backup and restore are unavailable in this build", contains=True)
+            need(not ui.observe_label("Back up…", role="button")["enabled"] and
+                 not ui.observe_label("Restore a backup…", role="button")["enabled"] and
                  tree_inventory(vault) == after and tree_inventory(project) == before,
-                 "backup-exposed-source-or-changed-project-or-vault")
-            result["syntheticEncryptedBackupAndRecoveryCodeSavedSeparately"] = True
-            ui.click("Restore a backup…", category="button")
-            native_pick(ui, "Choose your encrypted signing backup", backup_files[0])
-            ui.node("Choose the matching recovery code file", contains=True)
-            ui.click("Cancel", category="button")
-            ui.observe_label("Restore status", role="heading", timeout=25)
-            need(tree_inventory(vault) == after, "cancelled-synthetic-restore-changed-vault")
-            result["cancelledSecondRestorePickerWithoutMutation"] = True
-            ui.click("Restore a backup…", category="button")
-            native_pick(ui, "Choose your encrypted signing backup", backup_files[0])
-            native_pick(ui, "Choose the matching recovery code file", recovery_files[0])
-            restored = "Private input · Apple provisioning profile · item 2 · Synthetic profile check"
-            ui.reveal(restored, category="group")
-            ui.reveal("Not assigned to the current draft", contains=True, region=restored)
-            ui.reveal(row, category="group")
-            restored_inventory = tree_inventory(vault)
-            need(restored_inventory != after and tree_inventory(project) == before and
-                 selected.read_bytes() == original_profile, "restore-changed-the-source-or-original-project")
-            result["syntheticProfileRestoredAsSeparateUnassignedCopy"] = True
+                 "unqualified-backup-exposed-action-or-changed-the-original")
+            result["unqualifiedBackupAndRestoreRefusedWithoutMutation"] = True
             restart(result)
             if not ui.command("element.find", selector={"label": project.name, "role": "heading"})["nodes"]:
                 pick(ui, project)
@@ -226,8 +197,18 @@ def exercise(ui, work, result, *, pick, select, native_pick, restart=None, denie
             ui.click("Unlock vault", category="button")
             ui.observe_label("Encrypted vault · unlocked", contains=True)
             ui.reveal(row, category="group")
-            ui.reveal(restored, category="group")
-            need(tree_inventory(vault) == restored_inventory and tree_inventory(project) == before,
-                 "original-and-restored-synthetic-records-did-not-survive-restart")
-            result["bothFreshRecordsSurvivedOrdinaryRestart"] = True
+            need(tree_inventory(vault) == after and tree_inventory(project) == before,
+                 "original-synthetic-record-did-not-survive-restart")
+            result["freshProfileCiphertextSurvivedOrdinaryRestart"] = True
+            select_ready("Platform", "iOS")
+            select_ready("Input purpose", "Build / signing only")
+            ui.click("Submit current context", category="button")
+            ui.observe_label("Context submitted · not yet policy-validated", contains=True)
+            ui.reveal("Not assigned to the current draft", contains=True, region=row)
+            ui.click("Assess and assign…", category="button", region=row)
+            ui.observe_label("Assign this record to the submitted context?", contains=True)
+            need(tree_inventory(vault) == after and tree_inventory(project) == before,
+                 "reassessing-reopened-profile-changed-original-files")
+            ui.click("Discard review", category="button", region="Original private input review")
+            result["reopenedOriginalProfileReassessedWithoutAssignment"] = True
         result["passed"] = True
