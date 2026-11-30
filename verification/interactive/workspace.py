@@ -867,7 +867,7 @@ if __name__ == "__main__":
     work, action = Path(sys.argv[1]), Path(sys.argv[2])
     mode = sys.argv[3] if len(sys.argv) > 3 else "workspace"
     if mode.startswith("stock-"):
-        suite = "cli-read" if mode in {"stock-cli-lease", "stock-cli-boundaries"} else mode.removeprefix("stock-")
+        suite = "cli-read" if mode in {"stock-cli-lease", "stock-cli-boundaries", "stock-cli-inbox"} else mode.removeprefix("stock-")
         need(suite in macos_release_ui.SUITE_SCENARIOS, "original-suite-not-supported")
         macos_release_ui.UI_TEST_ACTION_REVISION = "8d1fdc28f271bcc12778255d803723ab76a0c033"
         macos_release_ui.UI = SignedWorkspace

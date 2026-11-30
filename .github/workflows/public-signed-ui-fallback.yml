@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        group: [git-index-race]
+        group: [stock-cli-inbox]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:
@@ -119,7 +119,7 @@ jobs:
           mkdir "$MRK_BATCH_WORK/evidence"
           suite=workspace
           case "$VALIDATION_GROUP" in
-            stock-cli-lease|stock-cli-boundaries) suite=cli-read ;;
+            stock-cli-lease|stock-cli-boundaries|stock-cli-inbox) suite=cli-read ;;
             stock-workspace|stock-metadata|stock-projects|stock-cli-read|stock-vault-lifecycle)
               suite="${VALIDATION_GROUP#stock-}" ;;
           esac
@@ -147,7 +147,7 @@ jobs:
         run: |
           set -euo pipefail
           overlay="$GITHUB_WORKSPACE/sandbox/verification/interactive/stock-independent-selection.patch"
-          [[ "$(shasum -a 256 "$overlay" | cut -d' ' -f1)" == d490a984f731407b5105abebbc059bf1e32707b9792ca8b6b7e28bb1c7e56e40 ]]
+          [[ "$(shasum -a 256 "$overlay" | cut -d' ' -f1)" == 6a1dd82703b8639312bc483a0e9b9c78a9cb9b00e6ba91020793dc1bdf9656a9 ]]
           git apply --check "$overlay"
           git apply "$overlay"
           [[ "$(git diff --name-only)" == desktop/tools/macos_release_ui.py ]]
@@ -176,6 +176,7 @@ jobs:
             case "$VALIDATION_GROUP" in
               stock-cli-lease) export MRK_OBSERVE_ACTUAL_LEASE=1 ;;
               stock-cli-boundaries) export MRK_OBSERVE_CLI_BOUNDARIES=1 ;;
+              stock-cli-inbox) export MRK_OBSERVE_REVIEW_INBOX=1 ;;
             esac
             export MRK_LEASE_SCRIPT_DIR="$GITHUB_WORKSPACE/sandbox/verification/interactive"
             python -I -B "$GITHUB_WORKSPACE/sandbox/verification/interactive/workspace.py" "$MRK_UI_WORK" \
