@@ -236,10 +236,12 @@ def empty_lifecycle(ui, work, result, *, pick, restart):
     ui.click("Review vault initialization…", category="button")
     ui.observe_label("Create a new encrypted vault?", contains=True)
     ui.click("Discard review", category="button", region="Explicit private-input review")
-    ui.observe_label("Encrypted vault · uninitialized", contains=True)
+    ui.observe_label("Storage closed", contains=True)
     need(not os.path.lexists(vault) and tree_inventory(project) == before,
          "declined-empty-vault-initialization-changed-files")
     result["discardPreservedUninitializedVault"] = True
+    open_vault()
+    ui.observe_label("Encrypted vault · uninitialized", contains=True)
     ui.click("Review vault initialization…", category="button")
     ui.observe_label("Create a new encrypted vault?", contains=True)
     ui.click("Create encrypted vault", category="button")
