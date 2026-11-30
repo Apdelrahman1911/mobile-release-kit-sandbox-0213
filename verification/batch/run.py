@@ -82,8 +82,10 @@ FIXTURES = {
 
 EXTENSION_CASES = {
     "git-branches": {"git-recover"},
-    "workspace": {"listing-copy", "initialization"},
-    "local-operations": {"cli-prepare", "cli-prepare-save", "git-writes", "git-index-commit"},
+    "workspace": {"navigation", "config-save", "config-ignore", "config-rollback",
+                  "switch-drafts", "new-draft", "metadata-title", "project-paths"},
+    "local-operations": {"window-lifecycle", "menus", "guidance", "offline",
+                         "git-index-commit", "workflow-refusal", "saved-release-evidence"},
     "mobile-builds": {"tools", "ios-archive", "android-sources"},
     "vault-discard": {"vault-discard"},
     "isolated-vault": {"vault-records"},
