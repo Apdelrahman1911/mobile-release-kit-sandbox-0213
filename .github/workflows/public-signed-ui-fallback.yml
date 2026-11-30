@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        group: [git-remaining, git-rename, git-switch-same-tip, git-local-init, git-index-race]
+        group: [workspace-editor-batch, provider-boundary-batch, tool-readiness-batch, installation-window, ios-archive-pinned, android-upload-key, renderer-force-restart, git-commit, stock-cli-boundaries, stock-cli-inbox, cli-restart-scope]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:
@@ -125,7 +125,7 @@ jobs:
               suite="${VALIDATION_GROUP#stock-}" ;;
           esac
           python -I -B desktop/tools/macos_release_ui.py install "$RUNNER_TEMP/exact-batch-media" "$MRK_BATCH_WORK" --suite "$suite"
-          if [[ "$VALIDATION_GROUP" == metadata-locales || "$VALIDATION_GROUP" == xcode-prerequisites || "$VALIDATION_GROUP" == project-draft-scope ]]; then
+          if [[ "$VALIDATION_GROUP" == metadata-locales || "$VALIDATION_GROUP" == xcode-prerequisites || "$VALIDATION_GROUP" == project-draft-scope || "$VALIDATION_GROUP" == workspace-editor-batch || "$VALIDATION_GROUP" == tool-readiness-batch ]]; then
             python -I -B "$GITHUB_WORKSPACE/sandbox/verification/interactive/metadata_locales.py" "$MRK_BATCH_WORK"
           fi
       - name: Select the existing Apple Xcode 26.3 in the app's supported sibling layout
