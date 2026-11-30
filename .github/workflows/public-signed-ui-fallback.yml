@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        group: [stock-workspace, git-commit]
+        group: [stock-metadata, stock-projects, stock-vault-lifecycle, stock-cli-read]
     steps:
       - name: Require an empty hosted Apple Silicon console
         env:

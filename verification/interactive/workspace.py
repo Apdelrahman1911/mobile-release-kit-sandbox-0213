@@ -563,6 +563,7 @@ if __name__ == "__main__":
         suite = mode.removeprefix("stock-")
         need(suite in macos_release_ui.SUITE_SCENARIOS, "original-suite-not-supported")
         macos_release_ui.UI_TEST_ACTION_REVISION = "8d1fdc28f271bcc12778255d803723ab76a0c033"
+        macos_release_ui.UI = SignedWorkspace
         media = Path(os.environ["RUNNER_TEMP"]) / "exact-batch-media"
         raise SystemExit(macos_release_ui.observe(work, action, media, suite))
     raise SystemExit(main(work, action, mode))
