@@ -71,12 +71,16 @@ def exercise(ui, work, result, *, pick, select, native_pick):
              "synthetic-profile-changed-files-before-consent")
         result["syntheticOriginalEnvelopeReviewedWithoutMutation"] = True
         ui.click("Save encrypted copy", category="button")
+        result["oneExactEncryptedSaveSubmitted"] = True
+        row = "Private input · Apple provisioning profile · item 1 · Synthetic profile check"
         try:
-            ui.observe_label("Synthetic profile check", role="heading", timeout=15)
-        except AssertionError:
+            ui.reveal(row, category="group")
+        except Exception:
+            if ui.ownership_conflict:
+                raise
             ui.click("Check storage status", category="button")
-            ui.observe_label("Synthetic profile check", role="heading", timeout=25)
-        ui.observe_label("Not assigned to the current draft", contains=True)
+            ui.reveal(row, category="group")
+        ui.reveal("Not assigned to the current draft", contains=True, region=row)
         after = tree_inventory(vault)
         new_members = set(after) - set(previous)
         need(new_members and all(stat.S_IMODE((vault / entry).stat().st_mode) == 0o600 and
@@ -86,7 +90,7 @@ def exercise(ui, work, result, *, pick, select, native_pick):
              "profile-save-changed-original-or-project")
         result["unassignedRevisionAndPrivateCiphertextObserved"] = True
 
-        ui.click("Assess and assign…", category="button")
+        ui.click("Assess and assign…", category="button", region=row)
         ui.observe_label("Assign this record to the submitted context?", contains=True)
         need(tree_inventory(vault) == after, "new-profile-assigned-before-consent")
         ui.click("Assign to this context", category="button")
@@ -98,4 +102,22 @@ def exercise(ui, work, result, *, pick, select, native_pick):
         need(tree_inventory(vault) == after and tree_inventory(project) == before,
              "assigning-synthetic-profile-changed-ciphertext-or-source")
         result["separateExactProfileAssignmentObserved"] = True
+        ui.click("Lock vault…", category="button")
+        ui.click("Lock vault", category="button", region="Confirm private-input lock")
+        try:
+            ui.observe_label("Storage closed", contains=True, timeout=15)
+        except AssertionError:
+            ui.click("Check storage status", category="button")
+            ui.observe_label("Storage closed", contains=True, timeout=25)
+        need(tree_inventory(vault) == after, "lock-changed-encrypted-record")
+        result["closedOriginalVaultWithSameCiphertext"] = True
+        ui.click("Open encrypted vault", category="button")
+        ui.observe_label("Encrypted vault · locked", contains=True)
+        ui.click("Unlock vault", category="button")
+        ui.observe_label("Encrypted vault · unlocked", contains=True)
+        ui.reveal(row, category="group")
+        ui.reveal("Not assigned to the current draft", contains=True, region=row)
+        need(tree_inventory(vault) == after and tree_inventory(project) == before,
+             "same-reopened-fresh-vault-ciphertext-not-preserved")
+        result["sameFreshEncryptedRevisionReopenedWithoutAssignment"] = True
         result["passed"] = True
