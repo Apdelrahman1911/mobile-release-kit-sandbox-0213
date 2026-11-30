@@ -77,7 +77,7 @@ index 15bd5cf..b87b58e 100644
                                         timeout: 48, failures: Self.privateInputFailures)
          try privateValue(storage, original, label: "Private-input operation action", value: action, timeout: 48)
          try privateValue(storage, original, label: "Private-input operation phase", value: phase, timeout: 48)
-@@ -6484,6 +6486,542 @@ final class NormalAppUITests: XCTestCase {
+@@ -6484,6 +6486,544 @@ final class NormalAppUITests: XCTestCase {
          }
      }
  
@@ -588,10 +588,12 @@ index 15bd5cf..b87b58e 100644
 +            try checkOriginalOwners()
 +            print("MRK_NORMAL_PROJECT_STAGE=github-private-field-ready;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            tokenField.click()
-+            tokenField.typeText(token)
-+            try require(submit.exists && submit.isEnabled, "the original GitHub read-only form was no longer current")
 +            try checkOriginalOwners()
-+            tokenField.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
++            app.typeText(token)
++            try require(submit.exists && submit.isEnabled, "the original GitHub read-only form was no longer current")
++            try reveal(submit, in: renderer)
++            try checkOriginalOwners()
++            submit.click()
 +            print("MRK_NORMAL_PROJECT_STAGE=github-read-only-submitted;result=passed;epochMillis=\(Int64(Date().timeIntervalSince1970 * 1000))")
 +            let connection = contains("Connected for read-only checks")
 +            try require(connection.firstMatch.waitForExistence(timeout: try remaining(60)),
@@ -620,7 +622,7 @@ index 15bd5cf..b87b58e 100644
      @MainActor func testCurrentGuidedWorkspaceAndCli() throws {
          projectRequireDiagnosticMethod = .guidedWorkspace
          defer { projectRequireDiagnosticMethod = nil }
-@@ -8809,7 +9347,7 @@ final class NormalAppUITests: XCTestCase {
+@@ -8809,7 +9349,7 @@ final class NormalAppUITests: XCTestCase {
          defer { packagedRequireDiagnosticActive = false }
          continueAfterFailure = false
          executionTimeAllowance = 900
