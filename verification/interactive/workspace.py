@@ -601,14 +601,15 @@ def cli_version(ui, work, result):
     ui.click("Advanced · CLI / AI access", category="disclosuretriangle", contains=True)
     ui.click("Check access", category="button")
     ui.click("Allow selected project for 1 hour", category="button")
-    ui.node("1 project was allowed at last check", contains=True)
+    ui.observe_label("1 project was allowed at last check", contains=True)
     ui.page("Overview")
     ui.click("Edit version & build number", category="disclosuretriangle", contains=True)
     ui.click("Check writer availability", category="button")
-    ui.node("Open saved version editor", category="button", enabled=True)
+    until(lambda: ui.observe_label("Open saved version editor", role="button", timeout=8)["enabled"],
+          18, "saved-version-writer-original-admission-not-observed")
     ui.click("Advanced: CLI version preparation", category="disclosuretriangle", contains=True)
     ui.click("Advanced: allow installed CLI to save this review", category="disclosuretriangle", contains=True)
-    cli = APP / "Contents/MacOS/mrk"
+    cli = macos_release_ui.CLI
 
     def invoke(command, *args):
         try:
@@ -664,7 +665,15 @@ def cli_version(ui, work, result):
         if phase == "reviewing" and current.get("review") and code == 0:
             reviewed = current["review"]
             break
-        need(phase not in {"unknown", "final", "stopping"}, "version-Prepare-ended-" + phase)
+        if phase in {"unknown", "final", "stopping"}:
+            code, info, facts = invoke("status")
+            result["originalTerminalDiagnostic"] = {
+                "sameLiveServiceInstance": code == 0 and info.get("serviceInstance") == instance,
+                "readGrantStillScoped": code == 0 and isinstance(facts, dict)
+                                       and facts.get("readGrantAuthorizesExecution") is False,
+                "versionFileUnchanged": version_path.read_bytes() == original,
+            }
+            need(False, "version-Prepare-ended-" + phase)
         time.sleep(0.65)
     need(reviewed is not None, "version-Prepare-remained-pending")
     need(reviewed["name"] == "2.3.4" and reviewed["build"] == "8" and
@@ -675,7 +684,7 @@ def cli_version(ui, work, result):
     selector = {"label": button, "role": "button"}
     _, action = ui.original_node(button, ui.command("element.find", selector=selector))
     need(not action["enabled"], "READ-unexpectedly-allowed-save")
-    ui.click("and allow this one Save", category="checkbox", contains=True)
+    ui.check_review_box("and allow this one Save", contains=True)
     ui.click(button, category="button")
     command_pattern = re.compile(r"mrk version-edit-submit (?:[a-f0-9]{32} ){5}--reviewed --json")
     def get_command():
