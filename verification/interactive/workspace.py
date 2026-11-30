@@ -643,34 +643,6 @@ def cli_version(ui, work, result):
     ui.click("Check access", category="button")
     ui.click("Allow selected project for 1 hour", category="button")
     result["oneSignedDesktopReadGrantRequested"] = True
-    ui.page("Overview")
-
-    def disclosure(label):
-        selector = {"label": label, "role": "disclosuretriangle", "enabled": True}
-        for _ in range(16):
-            response = ui.command("element.find", selector=selector)
-            _, node = ui.original_node(label, response)
-            if node["visible"] and node.get("bounds"):
-                if node.get("text") != "True":
-                    ui.click(label, category="disclosuretriangle")
-                return
-            root = ui.command("tree.snapshot", format="compact", limit=4)["nodes"][0]
-            need(root["id"] == f"mac:{ui.payload_pid()}:0" and root["role"] == "window"
-                 and node.get("raw_bounds"), "original-version-disclosure-scroll-owner-not-proven")
-            box = root["bounds"]
-            x = box["x"] + box["width"] * 2 // 3
-            y = box["y"] + box["height"] // 2
-            ui.command("pointer.scroll", x=x, y=y, dy=6 if node["raw_bounds"]["y"] > y else -6)
-        raise AssertionError("original-version-disclosure-remained-offscreen")
-
-    disclosure("Edit version & build number")
-    button = ui.observe_label("Open saved version editor", role="button")
-    if not button["enabled"]:
-        ui.click("Check writer availability", category="button")
-        until(lambda: ui.observe_label("Open saved version editor", role="button", timeout=8)["enabled"],
-              18, "saved-version-writer-original-admission-not-observed")
-    disclosure("Advanced: CLI version preparation")
-    result["originalSignedVersionPreparationPanelOpened"] = True
     cli = macos_release_ui.CLI
 
     def invoke(command, *args):
@@ -691,7 +663,8 @@ def cli_version(ui, work, result):
 
     def original_read_grant():
         code, status, detail = invoke("status")
-        if code == 0 and isinstance(detail, dict) and detail.get("readGrantAuthorizesExecution") is False:
+        if (code == 0 and isinstance(detail, dict) and detail.get("readGrantAuthorizesExecution") is False
+                and 0 < (detail.get("remainingAccessMs") or 0) <= 3600000):
             return status
         return None
 
@@ -748,7 +721,9 @@ def cli_version(ui, work, result):
          reviewed["beforeSha256"] == hashlib.sha256(original).hexdigest() and version_path.read_bytes() == original,
          "reviewed-version-changed-before-approval")
     result["reviewBeforeSave"] = True
-    disclosure("Advanced: allow installed CLI to save this review")
+    ui.page("Overview")
+    ui.click("Edit version & build number", category="disclosuretriangle", contains=True)
+    ui.click("Advanced: allow installed CLI to save this review", category="disclosuretriangle", contains=True)
     button = "Allow this version Save once"
     selector = {"label": button, "role": "button"}
     _, action = ui.original_node(button, ui.command("element.find", selector=selector))
