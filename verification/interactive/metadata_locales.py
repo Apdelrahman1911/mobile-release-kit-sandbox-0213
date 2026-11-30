@@ -4,8 +4,6 @@ import json
 from pathlib import Path
 import sys
 
-from macos_release_ui import until
-
 
 IOS_FIELDS = {
     "description.txt": "Read public fixture copy for the reversible metadata check.",
@@ -39,6 +37,8 @@ def prepare(work):
 
 
 def exercise(ui, work, result, *, need, pick, select, inventory):
+    from macos_release_ui import until
+
     project = work / "MRK Verification Android"
     baseline = inventory(project)
     pick(ui, project)
