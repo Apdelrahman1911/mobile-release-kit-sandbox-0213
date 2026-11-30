@@ -152,6 +152,21 @@ def branch_mutations(ui, work, result, choose_project, menu, lane="all"):
         reload()
         need(observe_git("for-each-ref", "refs/heads") == original_refs, "read-changed-original-ref-roster")
         result["refsReadWithoutChanges"] = True
+        if lane == "git-rename":
+            ui.edit("New local branch name", renamed, region="Rename current local branch")
+            review("Review branch rename", "Rename this local branch", "Rename current local branch")
+            approve("I reviewed the old and new names.", "Rename this local branch", "Local branch renamed")
+            result["passed"] = True
+            return
+        if lane == "git-switch":
+            menu(ui, "Local branch", target)
+            selected = ui.observe_label(target, contains=True)
+            need(selected is not None, "selected-branch-not-observed")
+            review("Review branch switch", "Switch to this local branch", "Switch local branch")
+            approve("I reviewed the target branch and listed content changes.", "Switch to this local branch",
+                    "Local branch switched")
+            result["passed"] = True
+            return
         # The create field is the only same-named input outside the rename section.
         selector = {"label": "New local branch name", "role": "textfield"}
         _, anchor = ui.reveal("Review new local branch", category="button")

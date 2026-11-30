@@ -141,8 +141,6 @@ def android_history(ui, work, result):
     ui.check_review_box("I authorize this specific local action.", contains=True)
     ui.click("Enroll project", category="button", region=section)
     result["sentEnrolledConsent"] = True
-    ui.click("Refresh history status", category="button", region=section)
-    result["originalStatusRefreshed"] = True
     first = journal / "0001.json"
 
     def original_genesis():
@@ -159,11 +157,24 @@ def android_history(ui, work, result):
         result["originalGenesisObserved"] = True
     finally:
         ui.snapshot("android-original-history")
-    ui.observe_label("Verified local history", timeout=22)
-    ui.observe_label("Checkpoint 1", contains=True, timeout=22)
-    result["exactHistoryReadback"] = True
     need(tree_inventory(project) == baseline, "android-history-changed-project-bytes")
     result["originalProjectPreserved"] = True
+    ui.click("Refresh history status", category="button", region=section)
+    result["originalStatusRefreshed"] = True
+    try:
+        ui.observe_label("Verified local history", timeout=18)
+    except AssertionError:
+        # A read-only verification is offered only when the original enrollment
+        # no longer disables the history picker. Never repeat enrollment.
+        menu(ui, "History action", "Verify existing history")
+        ui.click("Review history verification", category="button", region=section)
+        ui.check_review_box("I authorize this specific local action.", contains=True)
+        ui.click("Verify history", category="button", region=section)
+        result["verifiedExistingHistoryRequested"] = True
+        ui.observe_label("Verified local history", timeout=25)
+    ui.observe_label("Checkpoint 1", contains=True, timeout=22)
+    result["exactHistoryReadback"] = True
+    need(original_genesis() and tree_inventory(project) == baseline, "verify-history-changed-original-fixture")
     ui.image("android-original-history")
     result["passed"] = True
 
@@ -497,6 +508,9 @@ def main(work, action, mode):
             record("git-writes", lambda result: branch_mutations(ui, work, result, pick_project, menu))
         elif mode == "android-history":
             record("android-history", lambda result: android_history(ui, work, result))
+        elif mode in {"git-rename", "git-switch"}:
+            from git_mutations import branch_mutations
+            record(mode, lambda result: branch_mutations(ui, work, result, pick_project, menu, mode))
         elif mode == "github-readiness":
             record("github-readiness", lambda result: github_readiness(ui, work, result))
         elif mode == "git-branches":
@@ -534,7 +548,7 @@ def main(work, action, mode):
         if connection:
             (connection.parent / "stop").touch()
         (work / "token").unlink(missing_ok=True)
-    wanted = {"android-history": 1, "github-readiness": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
+    wanted = {"android-history": 1, "github-readiness": 1, "git-rename": 1, "git-switch": 1, "git": 1, "git-branches": 1, "git-remaining": 2, "listing": 1, "listing-invalid": 1}.get(mode, 3)
     return 0 if len(receipt["cases"]) == wanted and all(case["passed"] for case in receipt["cases"].values()) else 1
 
 
