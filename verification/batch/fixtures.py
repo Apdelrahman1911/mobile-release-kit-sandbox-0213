@@ -370,29 +370,32 @@ def git_write_fixture(work, env, result):
     def read(*args):
         return subprocess.check_output([*git, *args], env=env, timeout=20)
 
-    for args in (("config", "--local", "user.name", "Release Fixture"),
-                 ("config", "--local", "user.email", "fixture@example.invalid"),
-                 ("switch", "-c", "mrk-switch-fixture")):
-        read(*args)
+    read("config", "--local", "user.name", "Release Fixture")
+    read("config", "--local", "user.email", "fixture@example.invalid")
     version = "public/version.properties"
-    expected_new = b"VERSION_NAME=1.0.2\nBUILD_NUMBER=2\n"
-    (project / version).write_bytes(expected_new)
-    read("add", "--", version)
-    read("commit", "-m", "Disposable target version")
-    expected_tip = read("rev-parse", "HEAD").strip()
-    # The public fixture must resemble a regular checkout within its 0700
-    # disposable root. The enclosing job's private umask otherwise creates a
-    # 0600 version file that Desktop correctly refuses to switch.
-    subprocess.check_output([*git, "switch", "main"], env=env, timeout=20, umask=0o022)
-    assert (project / version).stat().st_mode & 0o777 == 0o644
+    same_tip = result["case"] == "git-switch-same-tip"
     initial_tip = read("rev-parse", "HEAD").strip()
-    assert read("status", "--porcelain=v1") == b"" and expected_tip != initial_tip
+    if same_tip:
+        read("branch", "mrk-switch-fixture")
+        expected_tip, expected_new = initial_tip, (project / version).read_bytes()
+    else:
+        read("switch", "-c", "mrk-switch-fixture")
+        expected_new = b"VERSION_NAME=1.0.2\nBUILD_NUMBER=2\n"
+        (project / version).write_bytes(expected_new)
+        read("add", "--", version)
+        read("commit", "-m", "Disposable target version")
+        expected_tip = read("rev-parse", "HEAD").strip()
+        # Keep the tracked file's ordinary mode inside the private parent.
+        subprocess.check_output([*git, "switch", "main"], env=env, timeout=20, umask=0o022)
+        assert (project / version).stat().st_mode & 0o777 == 0o644 and expected_tip != initial_tip
+    assert read("status", "--porcelain=v1") == b""
+    result["targetHasSameCommitBeforeSwitch"] = same_tip
     tracked = read("ls-files", "-z").decode().rstrip("\x00").split("\x00")
     initial_files = {name: (project / name).read_bytes() for name in tracked}
     initial_index = (project / ".git/index").read_bytes()
     expected_files = {**initial_files, version: expected_new}
     env["TEST_RUNNER_MRK_BATCH_GIT_WRITE_PROJECT"] = str(project)
-    mode = {"git-recover": "recover", "git-rename": "rename", "git-switch": "switch"}.get(result["case"], "all")
+    mode = {"git-recover": "recover", "git-rename": "rename", "git-switch": "switch", "git-switch-same-tip": "switch"}.get(result["case"], "all")
     env["TEST_RUNNER_MRK_BATCH_GIT_WRITE_MODE"] = mode
     end_refs = {b"refs/heads/mrk-switch-fixture": expected_tip}
     if mode == "recover":
@@ -425,6 +428,8 @@ def git_write_fixture(work, env, result):
             read("status", "--porcelain=v1") == b"" and read("diff", "--cached", "HEAD") == b""
             and tracked == read("ls-files", "-z").decode().rstrip("\x00").split("\x00")
             and {name: (project / name).read_bytes() for name in tracked} == expected_files)
+        result["retainedFixedGitLockNames"] = sorted(path.relative_to(project / ".git").as_posix()
+                                                        for path in (project / ".git").rglob("*.lock"))
         result["passed"] = (result["passed"] and result["exactCurrentAndBranchReferences"]
                             and result["exactTrackedBytesAndCleanIndex"])
         owned.cleanup()

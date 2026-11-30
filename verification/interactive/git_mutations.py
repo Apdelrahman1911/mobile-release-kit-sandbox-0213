@@ -204,7 +204,7 @@ def branch_mutations(ui, work, result, choose_project, menu, lane="all"):
 
     def approve(checkbox, action, outcome, *, verify_index=None):
         ui.check_review_box(checkbox, contains=True)
-        if lane in {"git-rename", "git-switch"}:
+        if lane in {"git-rename", "git-switch", "git-switch-same-tip"}:
             selector = {"label": action, "role": "button", "enabled": True}
             ui.scroll_to(selector, None)
             nodes = ui.command("element.find", selector=selector)
@@ -232,7 +232,7 @@ def branch_mutations(ui, work, result, choose_project, menu, lane="all"):
             try:
                 ui.observe_label(outcome, role="heading", timeout=30)
             except AssertionError:
-                if lane in {"git-rename", "git-switch"}:
+                if lane in {"git-rename", "git-switch", "git-switch-same-tip"}:
                     try:
                         details = ui.command("element.find", selector={"label": "Action details", "role": "disclosuretriangle",
                                                                          "within": {"label": "Local Git action status"}})["nodes"]
@@ -322,7 +322,7 @@ def branch_mutations(ui, work, result, choose_project, menu, lane="all"):
             approve("I reviewed the old and new names.", "Rename this local branch", "Local branch renamed")
             result["passed"] = True
             return
-        if lane == "git-switch":
+        if lane in {"git-switch", "git-switch-same-tip"}:
             menu(ui, "Local branch", target)
             selected = ui.observe_label(target, contains=True)
             need(selected is not None, "selected-branch-not-observed")
