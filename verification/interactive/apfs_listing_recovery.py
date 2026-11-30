@@ -101,13 +101,38 @@ def exercise(ui, work, result, *, configure, pick, restart=None, close=None, fix
                      "pressure-changed-existing-image-or-left-files-in-the-journal")
                 need(result["originalOutcomeHeadings"] == ["Image review ended"], "patched-staging-did-not-settle")
                 ui.click("Native outcome, not a retry receipt", category="disclosuretriangle")
-                evidence, rows = ui.console_observation("original-apfs-settlement")
-                labels = [row["text"] for row in rows]
-                expected_labels = {"not_started": 1, "clean": 1, "settled": 2, "filesystem_error": 1}
-                need({"Journal", "Core reason", "Native finality"}.issubset(labels) and
-                     all(labels.count(label) == count for label, count in expected_labels.items()),
-                     "rendered-original-apfs-settlement-did-not-match")
-                result["originalSettlementConsoleEvidence"] = evidence
+                expected_facts = {"Native finality": "settled", "Effect": "not_started", "Journal": "clean",
+                                  "Core resources": "settled", "Core reason": "filesystem_error"}
+                observed = {}
+                frames = []
+                for attempt in range(3):
+                    evidence, rows = ui.console_observation(f"original-apfs-settlement-{attempt + 1}")
+                    frames.append(evidence)
+                    for label, expected_value in expected_facts.items():
+                        matches = [row for row in rows if row["text"] == label]
+                        if len(matches) != 1:
+                            continue
+                        anchor = matches[0]
+                        right = [row for row in rows if row["x"] > anchor["x"] and
+                                 abs(row["y"] - anchor["y"]) <= 0.006]
+                        below = [row for row in rows if 0.006 < row["y"] - anchor["y"] <= 0.050 and
+                                 abs(row["x"] - anchor["x"]) <= 0.10]
+                        adjacent = min(right, key=lambda row: row["x"], default=None) or min(
+                            below, key=lambda row: row["y"], default=None)
+                        if adjacent and adjacent["text"] == expected_value:
+                            observed[label] = expected_value
+                    result["observedOriginalSettlementFacts"] = observed
+                    result["originalSettlementConsoleEvidence"] = frames
+                    if observed == expected_facts:
+                        break
+                    title = ui.observe_label("Native outcome, not a retry receipt", role="disclosuretriangle", timeout=5)
+                    bounds = title["bounds"]
+                    if not title["visible"]:
+                        _, title = ui.reveal("Native outcome, not a retry receipt", category="disclosuretriangle")
+                        bounds = title["bounds"]
+                    ui.command("pointer.scroll", x=bounds["x"] + bounds["width"] // 2,
+                               y=bounds["y"] + bounds["height"] // 2, dy=3)
+                need(observed == expected_facts, "rendered-original-apfs-settlement-did-not-match")
                 need(not any(os.path.lexists(project / name) for name in IMAGE_STATE_NAMES),
                      "patched-original-retained-a-journal-directory")
                 result["originalEnospcSettledCleanlyWithExistingFilesPreserved"] = True
