@@ -8,7 +8,7 @@ import stat
 import tempfile
 
 from fixtures import tree_inventory
-from macos_release_ui import need
+from macos_release_ui import need, until
 
 
 def exercise(ui, work, result, *, pick, select, native_pick):
@@ -44,8 +44,18 @@ def exercise(ui, work, result, *, pick, select, native_pick):
         result["freshEmptyVaultInitialized"] = True
 
         select(ui, "Platform", "iOS")
-        select(ui, "Release stage", "Candidate / internal testing")
+        stage = ui.observe_label("Release stage", role="popupbutton")
+        need("Candidate / internal testing" in (stage.get("text"), stage.get("value")),
+             "disposable-scope-no-longer-original-candidate-stage")
+        result["originalCandidateStageReadBack"] = True
+
+        def purpose_available():
+            return ui.observe_label("Input purpose", role="popupbutton", timeout=7)["enabled"]
+        if not purpose_available():
+            ui.click("Check storage status", category="button")
+            until(purpose_available, 30, "original-ios-context-did-not-settle-for-next-field")
         select(ui, "Input purpose", "Build / signing only")
+        select(ui, "Where will Store operations run?", "This computer (local credentials)")
         ui.click("Submit current context", category="button")
         ui.observe_label("Context submitted · not yet policy-validated", contains=True)
         result["exactNewIOSInputContextSubmitted"] = True
